@@ -1007,11 +1007,11 @@ test.describe('shared configuration', () => {
     expect((await saved(page)).tickets.map(item => item.manualOrder)).toEqual(manualOrder);
   });
 
-  test('rename and remove guard live references and converted history; unused options and defaults are editable', async ({ page }) => {
+  test('other config lists guard live references and converted history; unused options and defaults are editable', async ({ page }) => {
     await boot(page, [ticket(1, { type: 'FMS', actionOwner: 'Team A',
       discussionTopic: topic('archived', { status: 'Closed', actionOwner: 'Archive owner' }) })]);
     for (const [key, value] of [['ticketStatuses', 'Not Start'], ['ticketTypes', 'FMS'],
-      ['priorities', 'P2'], ['topicStatuses', 'Closed'], ['actionOwners', 'Archive owner']]) {
+      ['priorities', 'P2'], ['topicStatuses', 'Closed']]) {
       await configPage(page, key);
       await configRow(page, value).getByRole('button', { name: 'Remove', exact: true }).click();
       await expect(page.locator('#configError')).toContainText('in use');
@@ -1033,6 +1033,95 @@ test.describe('shared configuration', () => {
     expect((await saved(page)).config.defaultTopicStatus).toBe('Discovery');
     await page.reload();
     expect((await saved(page)).tickets[0].discussionTopic.status).toBe('Closed');
+  });
+
+  test('assigned owner rename preserves selections and syncs every reference in one write', async ({ page }) => {
+    const time = new Date('2026-06-01T12:00:00Z');
+    await page.clock.install({ time });
+    await page.clock.pauseAt(time);
+    const records = [
+      ticket(1, { actionOwner: 'Team A', remarks: 'Keep Team A in remarks',
+        discussionTopic: topic('archived', { actionOwner: ' team a ', color: 'blue' }) }),
+      ticket(2, { actionOwner: 'Team B', discussionTopic: topic('unrelated', { actionOwner: 'Team B' }) }),
+      ticket(3),
+    ];
+    const topics = [topic('active', { actionOwner: 'TEAM A', title: 'Team A discussion' }),
+      topic('other', { actionOwner: 'Team B' })];
+    const state = snapshot(records, { actionOwners: ['Team B', 'Team A', 'Team C'], discussionTopics: topics });
+    const { remote, errors } = await boot(page, records, { state, github: true, remote: { state } });
+    await connect(page);
+    const before = await saved(page);
+    const historicalKey = recoveryKey + '_conflict_backup_fixture';
+    await page.evaluate(({ key, before }) => localStorage.setItem(key, JSON.stringify(before)), { key: historicalKey, before });
+    await page.locator('#actionOwnerFilter summary').click();
+    await page.locator('#actionOwnerFilter').getByLabel('Team A', { exact: true }).check();
+    await page.locator('#actionOwnerFilter').getByLabel('No action owner', { exact: true }).check();
+    await page.locator('#actionOwnerFilter summary').click();
+    await page.locator('#topicsTab').click();
+    await page.locator('#topicOwnerFilter').selectOption('owner:team a');
+    await configPage(page, 'actionOwners');
+    const draft = configRow(page, 'Team B').getByLabel('Name', { exact: true });
+    await draft.fill('Unsaved spelling');
+    await page.locator('#newActionOwner, #topicOwner').evaluateAll(selects => selects.forEach(select => { select.value = 'Team A'; }));
+    const edit = configRow(page, 'Team A');
+    await edit.getByLabel('Name', { exact: true }).fill('New Team');
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#configError')).toBeEmpty();
+    await expect(draft).toHaveValue('Unsaved spelling');
+    await expect(page.locator('#newActionOwner')).toHaveValue('New Team');
+    await expect(page.locator('#topicOwner')).toHaveValue('New Team');
+
+    const expected = {
+      actionOwners: ['Team B', 'New Team', 'Team C'],
+      tickets: [{ ...before.tickets[0], actionOwner: 'New Team',
+        discussionTopic: { ...before.tickets[0].discussionTopic, actionOwner: 'New Team' } }, ...before.tickets.slice(1)],
+      discussionTopics: [{ ...before.discussionTopics[0], actionOwner: 'New Team' }, before.discussionTopics[1]],
+    };
+    expect(await saved(page)).toMatchObject(expected);
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), historicalKey)).toEqual(before);
+    await page.clock.runFor(45000);
+    await expect(page.locator('#githubSyncState')).toHaveText('Synced');
+    expect(remote.writes).toHaveLength(1);
+    expect(remote.state).toMatchObject(expected);
+    const download = page.waitForEvent('download');
+    await page.locator('#exportJsonBtn').click();
+    expect(JSON.parse(fs.readFileSync(await (await download).path(), 'utf8'))).toMatchObject(expected);
+    await page.reload();
+    await expect(page.locator('#topicOwnerFilter')).toHaveValue('owner:new team');
+    expect(await topicIds(page)).toEqual(['active']);
+    await page.locator('#ticketsTab').click();
+    await page.locator('#actionOwnerFilter summary').click();
+    await expect(page.locator('#actionOwnerFilter').getByLabel('New Team', { exact: true })).toBeChecked();
+    await expect(page.locator('#actionOwnerFilter').getByLabel('No action owner', { exact: true })).toBeChecked();
+    expect(await ids(page)).toEqual(['TEST-1', 'TEST-3']);
+    expect(await saved(page)).toMatchObject(expected);
+    expect(errors).toEqual([]);
+  });
+
+  test('owner rename accepts case changes, preserves topic drafts, and rejects blank, duplicate and in-use removal', async ({ page }) => {
+    const records = [ticket(1, { discussionTopic: topic('archived', { actionOwner: 'Archive owner' }) })];
+    await boot(page, records, { state: { actionOwners: ['Archive owner', 'Team B'],
+      discussionTopics: [topic('active', { actionOwner: 'Team B' })],
+      topicDrafts: [{ topicId: 'active', field: 'title', value: '' }] } });
+    await configPage(page, 'actionOwners');
+    const before = await saved(page);
+    const edit = configRow(page, 'Archive owner');
+    for (const invalid of ['', 'team b']) {
+      await edit.getByLabel('Name', { exact: true }).fill(invalid);
+      await edit.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(page.locator('#configError')).toHaveText('Invalid or duplicate action owner');
+      expect(await saved(page)).toEqual(before);
+    }
+    await edit.getByLabel('Name', { exact: true }).fill('ARCHIVE OWNER');
+    await edit.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#configError')).toBeEmpty();
+    const after = await saved(page);
+    expect(after.actionOwners).toEqual(['ARCHIVE OWNER', 'Team B']);
+    expect(after.tickets[0].discussionTopic.actionOwner).toBe('ARCHIVE OWNER');
+    expect(after.topicDrafts).toEqual(before.topicDrafts);
+    await configRow(page, 'ARCHIVE OWNER').getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(page.locator('#configError')).toContainText('in use');
+    expect(await saved(page)).toEqual(after);
   });
 
   test('invalid and duplicate values never mutate configuration', async ({ page }) => {
