@@ -770,18 +770,19 @@
   #canvasSizer { position: relative; min-width: 100%; min-height: 100%; overflow: clip; }
   #topicCanvas { position: absolute; left: 0; top: 0; isolation: isolate; transform-origin: 0 0; }
   .canvas-card {
-    position: absolute; width: 300px; height: 256px; padding: 12px;
+    position: absolute; width: 300px; padding: 12px;
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
-    display: flex; flex-direction: column; gap: 8px; cursor: grab; touch-action: none;
+    display: flex; flex-direction: column; gap: 6px; cursor: grab; touch-action: none;
   }
   .canvas-card[data-topic-color] {
     border-color: color-mix(in srgb, var(--topic-color) 50%, var(--border));
     background: color-mix(in srgb, var(--topic-color) 10%, var(--bg));
   }
-  .canvas-card-chrome { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-  .canvas-select { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-right: auto; cursor: pointer; }
+  .canvas-card-chrome { display: flex; align-items: center; gap: 4px; }
+  .canvas-card-chrome, .canvas-card h3, .canvas-meta, .canvas-remarks { position: relative; z-index: 4; }
+  .canvas-select { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
   .canvas-select input { width: 16px; height: 16px; accent-color: var(--view-accent); }
-  .canvas-card .topic-color-trigger { margin: 0; }
+  .canvas-card .topic-color-trigger { margin: 0; width: 44px; height: 44px; }
   .canvas-move { touch-action: none; cursor: grab; min-height: 36px; }
   .canvas-moving { z-index: 4; outline: 2px solid var(--view-accent); }
   .canvas-card.canvas-moving { cursor: grabbing; user-select: none; }
@@ -795,29 +796,29 @@
   }
   .canvas-port::after { content: ""; width: 12px; height: 12px; border: 2px solid var(--view-accent); border-radius: 50%; background: var(--bg); }
   .canvas-card:hover .canvas-port, .canvas-card:focus-within .canvas-port, .canvas-selected .canvas-port { opacity: 1; pointer-events: auto; }
-  .canvas-port[data-side="left"] { left: 0; top: 50%; }
-  .canvas-port[data-side="right"] { left: 100%; top: 50%; }
-  .canvas-port[data-side="top"] { left: 50%; top: 0; }
-  .canvas-port[data-side="bottom"] { left: 50%; top: 100%; }
+  .canvas-port[data-side="left"] { left: -1px; top: 50%; }
+  .canvas-port[data-side="right"] { left: calc(100% + 1px); top: 50%; }
+  .canvas-port[data-side="top"] { left: 50%; top: -1px; }
+  .canvas-port[data-side="bottom"] { left: 50%; top: calc(100% + 1px); }
   .canvas-port:hover::after, .canvas-port:focus-visible::after { background: var(--view-accent); }
   .canvas-card.canvas-connection-target { outline: 3px solid var(--view-accent); outline-offset: 4px; }
   .canvas-moving .canvas-move { cursor: grabbing; }
-  .canvas-card h3 { font-size: 15px; line-height: 1.4; font-weight: 600; }
+  .canvas-card h3 { font-size: 22px; line-height: 28px; font-weight: 600; }
   .canvas-card h3, .canvas-card .canvas-remarks {
     overflow: hidden; overflow-wrap: anywhere; display: -webkit-box;
     -webkit-box-orient: vertical; -webkit-line-clamp: 3; flex-shrink: 0;
   }
-  .canvas-card h3 { max-height: 42px; -webkit-line-clamp: 2; }
-  .canvas-card .canvas-remarks { font-size: 13px; max-height: 39px; -webkit-line-clamp: 2; white-space: pre-wrap; }
-  .canvas-meta { font-size: 12px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .canvas-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
-  .canvas-card .topic-actions > summary { min-height: 32px; display: list-item; align-content: center; }
+  .canvas-card h3 { max-height: 56px; -webkit-line-clamp: 2; }
+  .canvas-card .canvas-remarks { font-size: 18px; line-height: 24px; max-height: 48px; -webkit-line-clamp: 2; white-space: pre-wrap; }
+  .canvas-meta { font-size: 17px; line-height: 24px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .canvas-card-footer > .topic-actions { margin-left: auto; }
+  .canvas-card .topic-actions > summary { min-height: 44px; display: list-item; align-content: center; }
   .canvas-card .canvas-actions-content {
     position: absolute; z-index: 8; right: 12px; bottom: 56px; width: 260px;
     max-height: 188px; overflow: auto; padding: 12px; background: var(--bg);
     border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 4px 12px #0002;
   }
-  .canvas-edit { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 6px; }
+  .canvas-edit { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 6px; }
   .canvas-edit .ui-icon { width: 14px; height: 14px; }
   .canvas-card:has(.topic-actions[open]) { z-index: 6; }
   .canvas-card .topic-actions label { display: block; margin-top: 8px; font-size: 13px; }
@@ -1418,7 +1419,8 @@
   let canvasZoom = 1;
   const CANVAS_LIMIT = 8000;
   const CARD_WIDTH = 300;
-  const CARD_HEIGHT = 256;
+  // Keep the shared layout envelope compatible with older clients; visible cards hug their content.
+  const CARD_SLOT_HEIGHT = 256;
   let topicDrafts = [];
   let actionOwners = [];
   let collapsed = {};
@@ -1593,7 +1595,7 @@
     });
     const positions = data.positions.map(position => {
       if (!position || !ids.has(position.topicId) || positioned.has(position.topicId) ||
-          !coordinate(position.x, CANVAS_LIMIT - CARD_WIDTH) || !coordinate(position.y, CANVAS_LIMIT - CARD_HEIGHT) ||
+          !coordinate(position.x, CANVAS_LIMIT - CARD_WIDTH) || !coordinate(position.y, CANVAS_LIMIT - CARD_SLOT_HEIGHT) ||
           (position.groupId !== undefined && !groupIds.has(position.groupId))) {
         throw new Error('Invalid canvas position: use one position per existing topic and integer coordinates within the canvas');
       }
@@ -1604,7 +1606,7 @@
     });
     for (const group of groups) {
       if (members.get(group.id).some(position => position.x < group.x || position.y < group.y + 48 ||
-          position.x + CARD_WIDTH > group.x + group.width || position.y + CARD_HEIGHT > group.y + group.height)) {
+          position.x + CARD_WIDTH > group.x + group.width || position.y + CARD_SLOT_HEIGHT > group.y + group.height)) {
         throw new Error('Invalid canvas group: member cards must fit inside their frame');
       }
     }
@@ -3262,13 +3264,13 @@
 
   function freeCanvasPosition(canvas, topicId) {
     for (const width of [1000, CANVAS_LIMIT - CARD_WIDTH]) {
-      for (let y = 24; y + CARD_HEIGHT <= CANVAS_LIMIT; y += 280) {
+      for (let y = 24; y + CARD_SLOT_HEIGHT <= CANVAS_LIMIT; y += 280) {
         for (let x = 24; x < width; x += 324) {
           if (!canvas.positions.some(position => position.topicId !== topicId &&
               x < position.x + CARD_WIDTH + 12 && x + CARD_WIDTH + 12 > position.x &&
-              y < position.y + CARD_HEIGHT + 12 && y + CARD_HEIGHT + 12 > position.y) &&
+              y < position.y + CARD_SLOT_HEIGHT + 12 && y + CARD_SLOT_HEIGHT + 12 > position.y) &&
               !canvas.groups.some(group => x < group.x + group.width && x + CARD_WIDTH > group.x &&
-                y < group.y + group.height && y + CARD_HEIGHT > group.y)) {
+                y < group.y + group.height && y + CARD_SLOT_HEIGHT > group.y)) {
             return { topicId, x, y };
           }
         }
@@ -3295,8 +3297,13 @@
   function canvasBounds(canvas) {
     return {
       width: Math.min(CANVAS_LIMIT, Math.max(1040, ...canvas.positions.map(p => p.x + CARD_WIDTH + 160), ...canvas.groups.map(g => g.x + g.width + 160))),
-      height: Math.min(CANVAS_LIMIT, Math.max(680, ...canvas.positions.map(p => p.y + CARD_HEIGHT + 160), ...canvas.groups.map(g => g.y + g.height + 160)))
+      height: Math.min(CANVAS_LIMIT, Math.max(680, ...canvas.positions.map(p => p.y + CARD_SLOT_HEIGHT + 160), ...canvas.groups.map(g => g.y + g.height + 160)))
     };
+  }
+
+  function canvasCardHeight(topicId) {
+    // Hidden cards retain their reserved envelope, not the height of another filtered card.
+    return document.getElementById('canvas-topic-' + topicId)?.offsetHeight || CARD_SLOT_HEIGHT;
   }
 
   function paintCanvas(canvas = discussionCanvas) {
@@ -3331,17 +3338,17 @@
     svg.querySelectorAll('path[data-from]').forEach(path => {
       const a = canvas.positions.find(position => position.topicId === path.dataset.from);
       const b = canvas.positions.find(position => position.topicId === path.dataset.to);
+      const aHeight = canvasCardHeight(a.topicId), bHeight = canvasCardHeight(b.topicId);
       // Route outside the endpoints so cards in the same row do not hide the source.
       if (Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)) {
-        const below = Math.max(a.y, b.y) + CARD_HEIGHT + 24 <= CANVAS_LIMIT;
-        const y = below ? Math.max(a.y, b.y) + CARD_HEIGHT + 24 : Math.max(0, Math.min(a.y, b.y) - 24);
-        const edge = below ? CARD_HEIGHT : 0;
-        path.setAttribute('d', `M ${a.x + CARD_WIDTH / 2} ${a.y + edge} V ${y} H ${b.x + CARD_WIDTH / 2} V ${b.y + edge}`);
+        const below = Math.max(a.y + aHeight, b.y + bHeight) + 24 <= CANVAS_LIMIT;
+        const y = below ? Math.max(a.y + aHeight, b.y + bHeight) + 24 : Math.max(0, Math.min(a.y, b.y) - 24);
+        path.setAttribute('d', `M ${a.x + CARD_WIDTH / 2} ${a.y + (below ? aHeight : 0)} V ${y} H ${b.x + CARD_WIDTH / 2} V ${b.y + (below ? bHeight : 0)}`);
       } else {
         const right = Math.max(a.x, b.x) + CARD_WIDTH + 24 <= CANVAS_LIMIT;
         const x = right ? Math.max(a.x, b.x) + CARD_WIDTH + 24 : Math.max(0, Math.min(a.x, b.x) - 24);
         const edge = right ? CARD_WIDTH : 0;
-        path.setAttribute('d', `M ${a.x + edge} ${a.y + CARD_HEIGHT / 2} H ${x} V ${b.y + CARD_HEIGHT / 2} H ${b.x + edge}`);
+        path.setAttribute('d', `M ${a.x + edge} ${a.y + aHeight / 2} H ${x} V ${b.y + bHeight / 2} H ${b.x + edge}`);
       }
       path.parentElement.querySelector('.canvas-arrow-hit').setAttribute('d', path.getAttribute('d'));
     });
@@ -3617,7 +3624,7 @@
       selectedCanvasTopics.has(id) && selectedCanvasTopics.size > 1 ?
         original.positions.filter(position => selectedCanvasTopics.has(position.topicId)) : [target];
     const extents = kind !== 'topic' ? { x: target.x, y: target.y, width: target.width, height: target.height } :
-      { x: target.x, y: target.y, width: CARD_WIDTH, height: CARD_HEIGHT };
+      { x: target.x, y: target.y, width: CARD_WIDTH, height: CARD_SLOT_HEIGHT };
     const viewport = document.getElementById('canvasViewport');
     canvasMove = { kind, id, handle, original, next: structuredClone(original), members: members.map(p => p.topicId),
       minX: -extents.x, minY: -extents.y, maxX: CANVAS_LIMIT - extents.x - extents.width,
@@ -3627,14 +3634,14 @@
     if (kind === 'resize') {
       const contained = original.positions.filter(position => position.groupId === id);
       canvasMove.minX = Math.max(340, ...contained.map(position => position.x + CARD_WIDTH - target.x)) - target.width;
-      canvasMove.minY = Math.max(320, ...contained.map(position => position.y + CARD_HEIGHT - target.y)) - target.height;
+      canvasMove.minY = Math.max(320, ...contained.map(position => position.y + CARD_SLOT_HEIGHT - target.y)) - target.height;
     } else if (kind === 'topic' && members.length > 1) {
       for (const position of members) {
         const frame = original.groups.find(group => group.id === position.groupId);
         canvasMove.minX = Math.max(canvasMove.minX, (frame ? frame.x : 0) - position.x);
         canvasMove.minY = Math.max(canvasMove.minY, (frame ? frame.y + 48 : 0) - position.y);
         canvasMove.maxX = Math.min(canvasMove.maxX, (frame ? frame.x + frame.width : CANVAS_LIMIT) - position.x - CARD_WIDTH);
-        canvasMove.maxY = Math.min(canvasMove.maxY, (frame ? frame.y + frame.height : CANVAS_LIMIT) - position.y - CARD_HEIGHT);
+        canvasMove.maxY = Math.min(canvasMove.maxY, (frame ? frame.y + frame.height : CANVAS_LIMIT) - position.y - CARD_SLOT_HEIGHT);
       }
     }
     if (!event) handle.classList.add('canvas-moving');
@@ -3677,11 +3684,12 @@
       const group = [...move.next.groups].reverse().find(group =>
         !collapsedCanvasGroups.has(group.id) &&
         position.x + CARD_WIDTH / 2 >= group.x && position.x + CARD_WIDTH / 2 <= group.x + group.width &&
-        position.y + CARD_HEIGHT / 2 >= group.y + 48 && position.y + CARD_HEIGHT / 2 <= group.y + group.height);
+        position.y + canvasCardHeight(position.topicId) / 2 >= group.y + 48 &&
+        position.y + canvasCardHeight(position.topicId) / 2 <= group.y + group.height);
       if (group) {
         position.groupId = group.id;
         position.x = Math.max(group.x, Math.min(position.x, group.x + group.width - CARD_WIDTH));
-        position.y = Math.max(group.y + 48, Math.min(position.y, group.y + group.height - CARD_HEIGHT));
+        position.y = Math.max(group.y + 48, Math.min(position.y, group.y + group.height - CARD_SLOT_HEIGHT));
       } else delete position.groupId;
     }
     if (commitCanvas(move.next)) {
@@ -3799,12 +3807,12 @@
       if (position.groupId === groupId) return;
       const members = next.positions.filter(p => p.groupId === groupId);
       let y = group.y + 56, x = group.x + 16;
-      while (members.some(p => x < p.x + CARD_WIDTH && x + CARD_WIDTH > p.x && y < p.y + CARD_HEIGHT && y + CARD_HEIGHT > p.y)) {
+      while (members.some(p => x < p.x + CARD_WIDTH && x + CARD_WIDTH > p.x && y < p.y + CARD_SLOT_HEIGHT && y + CARD_SLOT_HEIGHT > p.y)) {
         if (x === group.x + 16) x += 316;
         else { x = group.x + 16; y += 272; }
       }
       group.width = Math.max(group.width, x + CARD_WIDTH + 16 - group.x);
-      group.height = Math.max(group.height, y + CARD_HEIGHT + 16 - group.y);
+      group.height = Math.max(group.height, y + CARD_SLOT_HEIGHT + 16 - group.y);
       Object.assign(position, { x, y, groupId });
     }
     if (commitCanvas(next)) { renderTopics(); focusCanvasActions(topicId); }
@@ -3854,11 +3862,12 @@
       card.classList.toggle('canvas-connection-target', card.dataset.topic === target));
     const position = discussionCanvas.positions.find(position => position.topicId === canvasConnection.from);
     if (!position) { cancelCanvasConnection(); return; }
+    const height = canvasCardHeight(position.topicId);
     const points = {
-      left: { x: position.x, y: position.y + CARD_HEIGHT / 2 },
-      right: { x: position.x + CARD_WIDTH, y: position.y + CARD_HEIGHT / 2 },
+      left: { x: position.x, y: position.y + height / 2 },
+      right: { x: position.x + CARD_WIDTH, y: position.y + height / 2 },
       top: { x: position.x + CARD_WIDTH / 2, y: position.y },
-      bottom: { x: position.x + CARD_WIDTH / 2, y: position.y + CARD_HEIGHT }
+      bottom: { x: position.x + CARD_WIDTH / 2, y: position.y + height }
     };
     const start = points[canvasConnection.side];
     const end = canvasPoint(clientX, clientY);
@@ -4127,6 +4136,7 @@
     for (const topic of visible) {
       const card = document.createElement('article');
       card.className = 'canvas-card'; card.dataset.topic = topic.id;
+      card.id = 'canvas-topic-' + topic.id;
       card.tabIndex = 0;
       card.classList.toggle('canvas-selected', selectedCanvasTopics.has(topic.id));
       makeCanvasMovable(card, 'topic', topic.id, topic.title);
@@ -4151,7 +4161,7 @@
       });
       if (topic.color) card.dataset.topicColor = topic.color;
       const chrome = document.createElement('div');
-      chrome.className = 'canvas-card-chrome';
+      chrome.className = 'canvas-card-chrome canvas-card-footer';
       const color = createColorTrigger(topic);
       const selection = document.createElement('label');
       selection.className = 'canvas-select';
@@ -4207,10 +4217,11 @@
         event.preventDefault();
         editTopic();
       });
-      const footer = document.createElement('div');
-      footer.className = 'canvas-card-footer';
+      const footer = chrome;
       footer.append(edit, menu);
-      card.append(chrome, title, meta, remarks, footer,
+      card.append(title, meta);
+      if (topic.remarks.trim()) card.append(remarks);
+      card.append(footer,
         ...['left', 'right', 'top', 'bottom'].map(side => createCanvasPort(topic, side)));
       board.append(card);
     }
@@ -4235,7 +4246,7 @@
       const left = Math.min(...selected.map(position => position.x));
       const top = Math.min(...selected.map(position => position.y));
       const right = Math.max(...selected.map(position => position.x + CARD_WIDTH));
-      const bottom = Math.max(...selected.map(position => position.y + CARD_HEIGHT));
+      const bottom = Math.max(...selected.map(position => position.y + CARD_SLOT_HEIGHT));
       if (bottom - top + 48 > CANVAS_LIMIT) {
         showToast('Cannot group selected topics: no room for the group title. Move the cards closer together and try again.');
         return;
@@ -4248,7 +4259,7 @@
       selected.forEach(position => { position.groupId = id; position.y += dy; });
       next.groups.push({ id, title: 'New group', x, y, width, height });
     } else {
-      const y = Math.max(24, ...next.positions.map(p => p.y + CARD_HEIGHT + 48), ...next.groups.map(g => g.y + g.height + 48));
+      const y = Math.max(24, ...next.positions.map(p => p.y + CARD_SLOT_HEIGHT + 48), ...next.groups.map(g => g.y + g.height + 48));
       next.groups.push({ id, title: 'New group', x: 24, y, width: 648, height: 608 });
     }
     if (commitCanvas(next)) {

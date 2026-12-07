@@ -212,6 +212,15 @@ Actions closes the previous menu; choosing an action closes it too.
 Escape returns focus to the trigger before restoring an expanded canvas.
 Invalid list drafts remain recoverable and offer **Fix draft in List**.
 
+Canvas cards fit their content, with larger title/status/remarks previews and
+one compact row of selection, color, edit and Actions controls. Long titles
+and remarks remain bounded to two lines; the editor retains the full text.
+This does not change List, your zoom, saved positions or existing group sizes.
+Arrows and connection points follow the visible card edges. Shared placement,
+group containment and movement bounds retain the original 300-by-256 layout
+envelope for compatibility with older clients, so groups can retain some space
+below shorter cards. Viewing the denser cards never compacts or uploads layouts.
+
 Drag a card's body with mouse or touch; buttons and other interactive controls
 retain their normal behavior. Hold Shift while dragging
 to select text instead. Empty canvas space uses the hand tool by default:
