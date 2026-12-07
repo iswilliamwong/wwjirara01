@@ -1865,20 +1865,56 @@
     });
   }
 
-  function commitConfig(next, owners = actionOwners, orderOnly = false) {
+  function stageActionOwnerRename({ from, to }) {
+    const oldName = from.toLowerCase();
+    const renamed = value => (value || '').trim().toLowerCase() === oldName ? to : value;
+    const renameAssignment = item => {
+      const actionOwner = renamed(item.actionOwner);
+      return actionOwner === item.actionOwner ? item : { ...item, actionOwner };
+    };
+    const ticketList = tickets.map(ticket => {
+      const updated = renameAssignment(ticket);
+      if (!ticket.discussionTopic) return updated;
+      const discussionTopic = renameAssignment(ticket.discussionTopic);
+      return discussionTopic === ticket.discussionTopic ? updated : { ...updated, discussionTopic };
+    });
+    return { ticketList, topics: discussionTopics.map(renameAssignment), renamed };
+  }
+
+  function updateRenamedOwnerSelections({ from, to }, renamed) {
+    const oldFilter = 'owner:' + from.toLowerCase();
+    const newFilter = 'owner:' + to.toLowerCase();
+    const renameFilter = value => value === oldFilter ? newFilter : value;
+    actionOwnerFilter = [...new Set(actionOwnerFilter.map(renameFilter))];
+    const topicOwnerFilter = savedTopicFilters?.owner ?? document.getElementById('topicOwnerFilter').value;
+    if (topicOwnerFilter === oldFilter) savedTopicFilters = { ...savedTopicFilters, owner: newFilter };
+    for (const id of ['newActionOwner', 'topicOwner']) {
+      const select = document.getElementById(id);
+      const value = renamed(select.value);
+      if (value !== select.value) populateActionOwnerOptions(select, value);
+    }
+  }
+
+  function commitConfig(next, owners = actionOwners, orderOnly = false, ownerRename = null) {
     try {
       if (recoveryNeedsRepair) throw new Error('Repair browser recovery data before editing config');
       const validated = normalizeConfig(next);
-      validateOwners(owners);
-      validateReferences(validated, owners);
+      const validatedOwners = validateOwners(owners);
+      const staged = ownerRename ? stageActionOwnerRename(ownerRename) : null;
+      validateReferences(validated, validatedOwners, staged?.ticketList ?? tickets, staged?.topics ?? discussionTopics);
       applyConfig(validated);
-      actionOwners = owners.slice();
+      actionOwners = validatedOwners;
+      if (staged) {
+        tickets = staged.ticketList;
+        discussionTopics = staged.topics;
+        updateRenamedOwnerSelections(ownerRename, staged.renamed);
+      }
       saveData();
       if (!orderOnly) refreshFilterResults();
       render();
       renderTopics(!orderOnly);
       if (orderOnly) updateConfigOrder();
-      else renderConfig();
+      else renderConfig(ownerRename?.from);
       saveViewState();
       showToast(browserBackupError ? 'Config changed; browser backup failed' : 'Config saved');
       return true;
@@ -1954,10 +1990,12 @@
       (browserBackupError ? '; browser backup failed.' : '.'));
   }
 
-  function renderConfig() {
+  function renderConfig(renamedOwner) {
     clearOrderDrag();
     const focusedRow = document.activeElement.closest('.config-row');
-    const focusedIndex = focusedRow ? Array.from(document.getElementById('configRows').children).indexOf(focusedRow) : -1;
+    const root = document.getElementById('configRows');
+    const currentRows = Array.from(root.children);
+    const focusedIndex = currentRows.indexOf(focusedRow);
     const key = configList;
     const plain = key === 'ticketTypes' || key === 'actionOwners';
     const list = configValues(key);
@@ -1985,8 +2023,11 @@
       label.append(select);
       defaultRoot.append(label);
     }
-    document.getElementById('configRows').replaceChildren(...list.map(item => {
+    const unchangedRows = renamedOwner ? new Map(currentRows.filter(row => row.dataset.option !== renamedOwner)
+      .map(row => [row.dataset.option, row])) : new Map();
+    root.replaceChildren(...list.map(item => {
       const value = plain ? item : item.value;
+      if (unchangedRows.has(value)) return unchangedRows.get(value);
       const row = document.createElement('form');
       row.className = 'config-row';
       row.dataset.option = value;
@@ -2003,7 +2044,7 @@
       name.className = 'search';
       name.value = value;
       name.maxLength = 80;
-      name.required = true;
+      name.required = key !== 'actionOwners';
       field('Name', name, 'config-name');
       let color, done, rank;
       if (!plain) {
@@ -2043,8 +2084,10 @@
       remove.textContent = 'Remove';
       function change(removing) {
         const nextName = name.value.trim();
-        if ((removing || nextName !== value) && optionInUse(key, value)) {
-          document.getElementById('configError').textContent = 'This value is in use, including any converted topic history. Reassign references before renaming or removing it.';
+        const ownerRename = key === 'actionOwners' && !removing && nextName !== value;
+        if (!ownerRename && (removing || nextName !== value) && optionInUse(key, value)) {
+          document.getElementById('configError').textContent = 'This value is in use, including any converted topic history. Reassign references before ' +
+            (key === 'actionOwners' ? 'removing it.' : 'renaming or removing it.');
           return;
         }
         if (removing && defaultField && config[defaultField] === value) {
@@ -2058,7 +2101,7 @@
         if (removing) values.splice(index, 1);
         else values[index] = plain ? nextName : { value: nextName, color: color.value,
           ...(done ? { done: done.checked } : {}), ...(rank ? { rank: Number(rank.value) } : {}) };
-        if (key === 'actionOwners') commitConfig(next, values);
+        if (key === 'actionOwners') commitConfig(next, values, false, ownerRename ? { from: value, to: nextName } : null);
         else {
           next[key] = values;
           if (!removing && defaultField && next[defaultField] === value) next[defaultField] = nextName;
@@ -2073,7 +2116,7 @@
     }));
     updateConfigOrder();
     if (focusedIndex >= 0) {
-      const rows = document.getElementById('configRows').children;
+      const rows = root.children;
       const replacement = rows[Math.min(focusedIndex, rows.length - 1)];
       (replacement ? replacement.querySelector('input') : document.getElementById('configName')).focus();
     }

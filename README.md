@@ -100,12 +100,15 @@ available without adding blank options.
 Reordering Priority options changes only the option menus, not their **Sort
 rank**, automatic ticket priority sorting, or manual ticket/topic order.
 
-Renaming or removing a value referenced by a ticket, topic or converted topic
-history is blocked. Reassign live records first. Converted history is preserved
-and continues to protect its values while its ticket exists. Choose another
-default before removing a default status. Duplicate labels are rejected
-case-insensitively; `none` and `__none__` are reserved filter values for status,
-type and priority lists.
+You can rename an action owner in use, including changing only its
+capitalization. Saving keeps the owner's position and updates its assignments in
+tickets, active discussion topics and the converted topic history stored in
+tickets. Existing backup copies and past GitHub revisions are not rewritten.
+You cannot remove an owner in use or rename or remove other values in use.
+Reassign live records first; converted topic history still protects its values
+while its ticket exists. Choose another default before removing a default
+status. Duplicate labels are rejected case-insensitively; `none` and `__none__`
+are reserved filter values for status, type and priority lists.
 
 Config uses the existing private `tickets.json` sync workflow, not
 `settings.json`. Action owners remain in the shared top-level `actionOwners`
