@@ -4300,8 +4300,7 @@
     closeTopicColor(false);
     const cards = new Map([...document.querySelectorAll('.canvas-card')].map(card =>
       [card.dataset.topic, { width: card.offsetWidth, height: card.offsetHeight }]));
-    const next = structuredClone(discussionCanvas);
-    const targets = next.positions.filter(position => cards.has(position.topicId) &&
+    const targets = discussionCanvas.positions.filter(position => cards.has(position.topicId) &&
       (!selectedCanvasTopics.size || selectedCanvasTopics.has(position.topicId)));
     const partitions = new Map();
     for (const position of targets) {
@@ -4310,7 +4309,7 @@
       partitions.get(key).push(position);
     }
     const gap = 24;
-    const noRoom = 'Not enough room for auto-layout. Free space or enlarge the group and try again.';
+    const noRoom = 'Auto-layout could not fit within the available canvas space.';
     const byId = (a, b) => a.topicId < b.topicId ? -1 : a.topicId > b.topicId ? 1 : 0;
     const bands = (positions, axis, size) => {
       const result = [];
@@ -4324,60 +4323,163 @@
       }
       return result;
     };
-    for (const [groupId, positions] of partitions) {
-      if (positions.length < 2) continue;
-      const group = next.groups.find(group => group.id === groupId);
-      const left = Math.min(...positions.map(position => position.x));
-      const right = group ? group.x + group.width : CANVAS_LIMIT;
-      const bottom = group ? group.y + group.height : CANVAS_LIMIT;
-      const width = Math.max(...positions.map(position => cards.get(position.topicId).width));
-      const columns = Math.min(bands(positions, 'x', 'width').length, Math.floor((right - left + gap) / (width + gap)));
-      if (columns < 1) {
-        showToast(noRoom);
-        return;
+    const overlaps = (a, b, clearance = 0) => a.x < b.x + b.width + clearance &&
+      a.x + a.width + clearance > b.x && a.y < b.y + b.height + clearance && a.y + a.height + clearance > b.y;
+    const footprint = position => ({ ...position, width: CARD_WIDTH,
+      height: Math.max(CARD_SLOT_HEIGHT, cards.get(position.topicId)?.height || 0) });
+    const axisCandidates = (preferred, min, max, edges) => max < min ? [] :
+      [...new Set([preferred, min, max, ...edges].map(value => Math.max(min, Math.min(max, value))))]
+        .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred) || a - b);
+    const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    function findFrameOrigin(frame, obstacles, clearance) {
+      if (frame.width > CANVAS_LIMIT || frame.height > CANVAS_LIMIT) return null;
+      const xs = axisCandidates(frame.x, 0, CANVAS_LIMIT - frame.width,
+        obstacles.flatMap(obstacle => [obstacle.x - frame.width - clearance, obstacle.x + obstacle.width + clearance]));
+      const ys = axisCandidates(frame.y, 0, CANVAS_LIMIT - frame.height,
+        obstacles.flatMap(obstacle => [obstacle.y - frame.height - clearance, obstacle.y + obstacle.height + clearance]));
+      let best = null;
+      for (const x of xs) for (const y of ys) {
+        const candidate = { ...frame, x, y };
+        if (best && distance(candidate, frame) >= distance(best, frame)) continue;
+        if (!obstacles.some(obstacle => overlaps(candidate, obstacle, clearance))) best = candidate;
       }
+      return best;
+    }
+    function* rowLayouts(positions, obstacles, bounds, clearance) {
       const ordered = bands(positions, 'y', 'height')
         .flatMap(band => band.positions.sort((a, b) => a.x - b.x || a.y - b.y || byId(a, b)));
-      const ids = new Set(positions.map(position => position.topicId));
-      // Non-target cards keep their shared envelope, even when filtered or collapsed.
-      const obstacles = [
-        ...discussionCanvas.positions.filter(position => !ids.has(position.topicId)).map(position =>
-          ({ ...position, width: CARD_WIDTH, height: Math.max(CARD_SLOT_HEIGHT, cards.get(position.topicId)?.height || 0) })),
-        ...next.groups.filter(group => group.id !== groupId)
-      ];
-      let y = Math.min(...positions.map(position => position.y));
-      for (let i = 0; i < ordered.length; i += columns) {
-        const row = ordered.slice(i, i + columns);
-        const height = Math.max(...row.map(position => cards.get(position.topicId).height));
-        // Move a whole row past reservations, never individual cards off their grid.
-        let blocked;
-        do {
-          blocked = false;
-          for (let column = 0; column < row.length; column++) {
-            const x = left + column * (width + gap);
-            for (const obstacle of obstacles) {
-              if (x < obstacle.x + obstacle.width + gap && x + width + gap > obstacle.x &&
-                  y < obstacle.y + obstacle.height + gap && y + height + gap > obstacle.y) {
-                y = obstacle.y + obstacle.height + gap;
-                blocked = true;
-              }
-            }
-          }
-        } while (blocked && y + Math.max(height, CARD_SLOT_HEIGHT) <= bottom);
-        if (y + Math.max(height, CARD_SLOT_HEIGHT) > bottom) {
-          showToast(noRoom);
-          return;
+      const preferredColumns = bands(positions, 'x', 'width').length;
+      const preferred = { x: Math.min(...positions.map(position => position.x)), y: Math.min(...positions.map(position => position.y)) };
+      const maxColumns = Math.min(positions.length, Math.floor((bounds.right - bounds.left + gap) / (CARD_WIDTH + gap)));
+      const columnCounts = Array.from({ length: maxColumns }, (_, i) => i + 1)
+        .sort((a, b) => Math.abs(a - preferredColumns) - Math.abs(b - preferredColumns) || a - b);
+      for (const columns of columnCounts) {
+        const width = columns * (CARD_WIDTH + gap) - gap;
+        const rows = [];
+        let totalHeight = 0;
+        for (let i = 0; i < ordered.length; i += columns) {
+          const members = ordered.slice(i, i + columns);
+          const height = Math.max(...members.map(position => cards.get(position.topicId).height));
+          rows.push({ members, height, width: members.length * (CARD_WIDTH + gap) - gap });
+          totalHeight += height + gap;
         }
-        row.forEach((position, column) => {
-          position.x = left + column * (width + gap);
-          position.y = y;
-        });
-        y += height + gap;
+        totalHeight += Math.max(0, CARD_SLOT_HEIGHT - rows[rows.length - 1].height) - gap;
+        const rowWidths = [...new Set(rows.map(row => row.width))];
+        const xs = axisCandidates(preferred.x, bounds.left, bounds.right - width,
+          obstacles.flatMap(obstacle => [...rowWidths.map(rowWidth => obstacle.x - rowWidth - clearance), obstacle.x + obstacle.width + clearance]));
+        const ys = axisCandidates(preferred.y, bounds.top, bounds.bottom - totalHeight,
+          obstacles.flatMap(obstacle => [obstacle.y - totalHeight - clearance, obstacle.y + obstacle.height + clearance]));
+        for (const x of xs) for (const startY of ys) {
+          let y = startY;
+          const layout = [];
+          for (const row of rows) {
+            let blocked;
+            do {
+              blocked = false;
+              for (const obstacle of obstacles) {
+                if (overlaps({ x, y, width: row.width, height: row.height }, obstacle, clearance)) {
+                  y = obstacle.y + obstacle.height + clearance;
+                  blocked = true;
+                }
+              }
+            } while (blocked && y + Math.max(row.height, CARD_SLOT_HEIGHT) <= bounds.bottom);
+            if (y + Math.max(row.height, CARD_SLOT_HEIGHT) > bounds.bottom) break;
+            row.members.forEach((position, column) => layout.push({ ...position, x: x + column * (CARD_WIDTH + gap), y }));
+            y += row.height + gap;
+          }
+          if (layout.length === positions.length) yield layout;
+        }
       }
+    }
+    function planGroup(group, positions, state, obstacles, clearance) {
+      const ids = new Set(positions.map(position => position.topicId));
+      const local = positions.map(position => ({ ...position, x: position.x - group.x, y: position.y - group.y }));
+      const fixed = state.positions.filter(position => position.groupId === group.id && !ids.has(position.topicId))
+        .map(position => footprint({ ...position, x: position.x - group.x, y: position.y - group.y }));
+      // First try keeping the frame's origin. Only relocate after trying other columns and internal anchors.
+      for (const relocate of [false, true]) {
+        if (!relocate && obstacles.some(obstacle => overlaps(group, obstacle, clearance))) continue;
+        if (relocate && !findFrameOrigin(group, obstacles, clearance)) continue;
+        const bounds = { left: 0, top: 48, right: CANVAS_LIMIT - (relocate ? 0 : group.x),
+          bottom: CANVAS_LIMIT - (relocate ? 0 : group.y) };
+        for (const layout of rowLayouts(local, fixed, bounds, clearance)) {
+          const frame = { ...group,
+            width: Math.max(group.width, ...layout.map(position => position.x + CARD_WIDTH)),
+            height: Math.max(group.height, ...layout.map(position => position.y + Math.max(CARD_SLOT_HEIGHT, cards.get(position.topicId).height))) };
+          const origin = relocate ? findFrameOrigin(frame, obstacles, clearance) :
+            (obstacles.some(obstacle => overlaps(frame, obstacle, clearance)) ? null : frame);
+          if (origin) return { frame: origin, layout };
+        }
+      }
+      return null;
+    }
+    const activeGroups = discussionCanvas.groups.filter(group => (partitions.get(group.id)?.length || 0) > 1)
+      .sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const ungrouped = (partitions.get('') || []).length > 1 ? partitions.get('') : [];
+    const freeIds = new Set(ungrouped.map(position => position.topicId));
+    function plan(reservePending, clearance, groups) {
+      const state = structuredClone(discussionCanvas);
+      const pending = new Set(groups.map(group => group.id));
+      for (const original of groups) {
+        pending.delete(original.id);
+        const obstacles = [
+          ...state.groups.filter(group => group.id !== original.id && (reservePending || !pending.has(group.id))),
+          ...state.positions.filter(position => !position.groupId && !freeIds.has(position.topicId)).map(footprint)
+        ];
+        const planned = planGroup(original, partitions.get(original.id), state, obstacles, clearance);
+        if (!planned) return null;
+        const dx = planned.frame.x - original.x, dy = planned.frame.y - original.y;
+        const layout = new Map(planned.layout.map(position => [position.topicId, position]));
+        for (const position of state.positions) {
+          if (position.groupId !== original.id) continue;
+          const target = layout.get(position.topicId);
+          if (target) {
+            position.x = planned.frame.x + target.x;
+            position.y = planned.frame.y + target.y;
+          } else {
+            position.x += dx;
+            position.y += dy;
+          }
+        }
+        Object.assign(state.groups.find(group => group.id === original.id), planned.frame);
+      }
+      if (ungrouped.length) {
+        const obstacles = [...state.groups, ...state.positions.filter(position => !position.groupId && !freeIds.has(position.topicId)).map(footprint)];
+        const bounds = { left: 0, top: 0, right: CANVAS_LIMIT, bottom: CANVAS_LIMIT };
+        const layout = rowLayouts(ungrouped, obstacles, bounds, clearance).next().value;
+        if (!layout) return null;
+        const planned = new Map(layout.map(position => [position.topicId, position]));
+        for (const position of state.positions) {
+          const target = planned.get(position.topicId);
+          if (target) {
+            position.x = target.x;
+            position.y = target.y;
+          }
+        }
+      }
+      return state;
+    }
+    let next = null;
+    // Retry without reserving affected groups' old footprints, and with large frames first.
+    // A final edge-to-edge attempt avoids rejecting a fit solely for decorative clearance.
+    const largestFirst = [...activeGroups].sort((a, b) => b.width * b.height - a.width * a.height || a.y - b.y || a.x - b.x);
+    for (const clearance of [gap, 0]) {
+      for (const groups of [activeGroups, largestFirst]) {
+        for (const reservePending of [true, false]) {
+          next = plan(reservePending, clearance, groups);
+          if (next) break;
+        }
+        if (next) break;
+      }
+      if (next) break;
+    }
+    if (!next) {
+      showToast(noRoom);
+      return;
     }
     const count = next.positions.filter((position, index) =>
       position.x !== discussionCanvas.positions[index].x || position.y !== discussionCanvas.positions[index].y).length;
-    if (!count) {
+    if (!count && JSON.stringify(next.groups) === JSON.stringify(discussionCanvas.groups)) {
       announceCanvas('No layout changes needed.');
       return;
     }

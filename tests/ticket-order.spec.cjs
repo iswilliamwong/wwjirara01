@@ -2440,18 +2440,22 @@ test.describe('discussion canvas', () => {
     expect(await saved(page)).toEqual(arranged);
   });
 
-  test('Auto-layout leaves cards untouched when aligned rows exceed the canvas shared bounds', async ({ page }) => {
+  test('Auto-layout moves rows back inside the canvas near the bottom edge instead of refusing', async ({ page }) => {
     const fixture = { positions: [{ topicId: 'a', x: 7700, y: 7600 }, { topicId: 'b', x: 7700, y: 7744 }],
       groups: [], arrows: [] };
     await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')], discussionCanvas: fixture } });
     await canvas(page);
-    const before = await saved(page);
+    const height = await card(page, 'a').evaluate(card => card.offsetHeight);
     await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
-    await expect(page.locator('#toast.show')).toContainText('Not enough room');
-    expect(await saved(page)).toEqual(before);
+    expect(await position(page, 'a')).toEqual({ topicId: 'a', x: 7700, y: 7744 - height - 24 });
+    expect(await position(page, 'b')).toEqual({ topicId: 'b', x: 7700, y: 7744 });
+    const result = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(result);
+    await expect(page.locator('#toast.show')).toHaveCount(0);
   });
 
-  test('Auto-layout rejects an unfit group atomically, including already planned partitions, without writes', async ({ page }) => {
+  test('Auto-layout expands a short narrow frame automatically and syncs the complete layout once', async ({ page, browser }) => {
     const time = new Date('2026-06-01T12:00:00Z');
     await page.clock.install({ time }); await page.clock.pauseAt(time);
     const fixture = { positions: [
@@ -2463,17 +2467,254 @@ test.describe('discussion canvas', () => {
     await connect(page); await canvas(page);
     const before = await saved(page);
     await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
-    expect(await saved(page)).toEqual(before);
-    await expect(page.locator('#toast.show')).toContainText('Not enough room');
+    const result = await saved(page);
+    const group = result.discussionCanvas.groups[0];
+    expect(group).toMatchObject({ ...fixture.groups[0], height: expect.any(Number) });
+    expect(group.height).toBeGreaterThan(fixture.groups[0].height);
+    expect((await position(page, 'd')).x).toBe((await position(page, 'c')).x);
+    expect((await position(page, 'd')).y + 256).toBeLessThanOrEqual(group.y + group.height);
+    expect(result.discussionTopics).toEqual(before.discussionTopics);
+    await expect(page.locator('#toast.show')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(result);
+    await page.clock.runFor(45000);
+    await expect(page.locator('#githubSyncState')).toHaveText('Synced');
+    expect(remote.writes).toHaveLength(1);
+    expect(remote.state.discussionCanvas).toEqual(result.discussionCanvas);
+    const backup = await exportBackup(page);
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      await boot(fresh, [], { github: true, remote: { state: remote.state } });
+      await connect(fresh); await canvas(fresh);
+      expect((await saved(fresh)).discussionCanvas).toEqual(result.discussionCanvas);
+      await importTickets(fresh, backup);
+      expect((await saved(fresh)).discussionCanvas).toEqual(result.discussionCanvas);
+    } finally { await context.close(); }
+    await page.reload(); await page.locator('#topicsTab').click();
+    expect((await saved(page)).discussionCanvas).toEqual(result.discussionCanvas);
     await page.locator('#topicSearch').fill('not present');
     await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     await expect(page.locator('#canvasAnnouncement')).toContainText('No layout changes needed');
     await page.clock.runFor(45000);
-    expect(remote.writes).toHaveLength(0);
+    expect(remote.writes).toHaveLength(1);
+  });
+
+  test('Auto-layout relocates an obstructed group with fixed hidden and unselected members, without moving unrelated items', async ({ page }) => {
+    const fixture = {
+      positions: [
+        { topicId: 'a', x: 520, y: 360, groupId: 'g' }, { topicId: 'b', x: 530, y: 380, groupId: 'g' },
+        { topicId: 'hidden', x: 516, y: 348, groupId: 'g' }, { topicId: 'fixed', x: 840, y: 348, groupId: 'g' },
+        { topicId: 'outside', x: 2800, y: 300 }
+      ],
+      groups: [{ id: 'g', title: 'Planning', x: 500, y: 300, width: 680, height: 360, color: 'cyan' },
+        { id: 'right', title: 'Unrelated', x: 1220, y: 300, width: 500, height: 360 },
+        { id: 'below', title: 'Collapsed reservation', x: 400, y: 700, width: 1600, height: 320 }],
+      arrows: [{ from: 'a', to: 'b' }, { from: 'b', to: 'outside' }]
+    };
+    await boot(page, [], { state: {
+      discussionTopics: ['a', 'b', 'fixed', 'outside'].map(id => topic(id, { title: 'Keep ' + id })).concat(topic('hidden')),
+      discussionCanvas: fixture
+    } });
+    await canvas(page);
+    await page.locator('#canvasExpand').click();
+    await page.locator('#canvasViewport').dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(.65) / .002 });
+    await page.locator('.canvas-group[data-group="below"] .canvas-group-toggle').click();
+    await page.locator('#topicSearch').fill('Keep');
+    for (const id of ['a', 'b']) {
+      await card(page, id).getByRole('checkbox').focus();
+      await page.keyboard.press('Space');
+    }
+    const oldPath = await arrowHit(page, 'b', 'outside').getAttribute('d');
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    const result = (await saved(page)).discussionCanvas;
+    const group = result.groups.find(group => group.id === 'g');
+    expect(group.x !== fixture.groups[0].x || group.y !== fixture.groups[0].y).toBe(true);
+    expect(group.color).toBe('cyan');
+    expect(group.width).toBeGreaterThanOrEqual(680);
+    expect(group.height).toBeGreaterThanOrEqual(360);
+    for (const id of ['hidden', 'fixed']) {
+      const old = fixture.positions.find(position => position.topicId === id);
+      const current = result.positions.find(position => position.topicId === id);
+      expect(current).toEqual({ ...old, x: old.x + group.x - 500, y: old.y + group.y - 300 });
+    }
+    expect(await position(page, 'outside')).toEqual(fixture.positions[4]);
+    expect(result.groups.slice(1)).toEqual(fixture.groups.slice(1));
+    for (const other of result.groups.slice(1)) {
+      expect(group.x >= other.x + other.width || group.x + group.width <= other.x ||
+        group.y >= other.y + other.height || group.y + group.height <= other.y).toBe(true);
+    }
+    const heights = await page.locator('.canvas-card').evaluateAll(cards => Object.fromEntries(cards.map(card => [card.dataset.topic, card.offsetHeight])));
+    for (const id of ['a', 'b']) {
+      const current = result.positions.find(position => position.topicId === id);
+      expect(current.groupId).toBe('g');
+      expect(current.x).toBeGreaterThanOrEqual(group.x);
+      expect(current.x + 300).toBeLessThanOrEqual(group.x + group.width);
+      expect(current.y).toBeGreaterThanOrEqual(group.y + 48);
+      expect(current.y + 256).toBeLessThanOrEqual(group.y + group.height);
+      for (const fixedId of ['hidden', 'fixed']) {
+        const fixed = result.positions.find(position => position.topicId === fixedId);
+        expect(current.x >= fixed.x + 300 || current.x + 300 <= fixed.x ||
+          current.y >= fixed.y + 256 || current.y + heights[id] <= fixed.y).toBe(true);
+      }
+    }
+    expect(result.arrows).toEqual(fixture.arrows);
+    expect(await arrowHit(page, 'b', 'outside').getAttribute('d')).not.toBe(oldPath);
+    const arranged = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(arranged);
+    await page.locator('#topicSearch').fill('');
+    expect(await position(page, 'hidden')).toEqual(result.positions.find(position => position.topicId === 'hidden'));
+  });
+
+  test('Auto-layout tries a different column count and free region for ungrouped cards', async ({ page }) => {
+    const fixture = { positions: [
+      { topicId: 'a', x: 5000, y: 24 }, { topicId: 'b', x: 6000, y: 40 }, { topicId: 'c', x: 7000, y: 60 }
+    ], groups: [{ id: 'wall', title: 'Reserved', x: 324, y: 0, width: 7676, height: 8000 }], arrows: [] };
+    await boot(page, [], { state: { discussionTopics: ['a', 'b', 'c'].map(id => topic(id)), discussionCanvas: fixture } });
+    await canvas(page);
+    const height = await card(page, 'a').evaluate(card => card.offsetHeight);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    const result = (await saved(page)).discussionCanvas;
+    expect(result.positions).toEqual(fixture.positions.map((position, index) => ({ ...position, x: 0, y: 24 + index * (height + 24) })));
+    expect(result.groups).toEqual(fixture.groups);
+    const arranged = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(arranged);
+  });
+
+  test('Auto-layout widens a narrow group in place when extra rows would exceed the bottom edge', async ({ page }) => {
+    const fixture = { positions: [
+      { topicId: 'a', x: 48, y: 7728, groupId: 'g' }, { topicId: 'b', x: 64, y: 7744, groupId: 'g' }
+    ], groups: [{ id: 'g', title: 'Bottom edge', x: 24, y: 7680, width: 340, height: 320 }], arrows: [] };
+    await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')], discussionCanvas: fixture } });
+    await canvas(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    const result = (await saved(page)).discussionCanvas;
+    expect(result.groups[0]).toMatchObject({ x: 24, y: 7680, height: 320 });
+    expect(result.groups[0].width).toBeGreaterThan(340);
+    expect(result.positions[1].y).toBe(result.positions[0].y);
+    expect(result.positions[1].x - result.positions[0].x).toBe(324);
+    const arranged = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(arranged);
+  });
+
+  test('Auto-layout uses an edge-to-edge fit rather than rejecting only for obstacle clearance', async ({ page }) => {
+    const fixture = { positions: [{ topicId: 'a', x: 1000, y: 24 }, { topicId: 'b', x: 1400, y: 30 }],
+      groups: [{ id: 'wall', title: 'Reserved', x: 300, y: 0, width: 7700, height: 8000 }], arrows: [] };
+    await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')], discussionCanvas: fixture } });
+    await canvas(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect((await position(page, 'a')).x).toBe(0);
+    expect((await position(page, 'b')).x).toBe(0);
+    expect((await saved(page)).discussionCanvas.groups).toEqual(fixture.groups);
+    const arranged = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(arranged);
+  });
+
+  test('Auto-layout plans several affected frames without overlap and is independent of group array order', async ({ browser }) => {
+    let expected;
+    for (const reverse of [false, true]) {
+      const context = await browser.newContext();
+      try {
+        const page = await context.newPage();
+        const fixture = {
+          positions: [
+            { topicId: 'a', x: 40, y: 80, groupId: 'g' }, { topicId: 'b', x: 56, y: 88, groupId: 'g' },
+            { topicId: 'c', x: 400, y: 80, groupId: 'k' }, { topicId: 'd', x: 416, y: 88, groupId: 'k' },
+            { topicId: 'e', x: 800, y: 500 }, { topicId: 'f', x: 1300, y: 600 }
+          ],
+          groups: [{ id: 'g', title: 'First', x: 24, y: 24, width: 340, height: 320 },
+            { id: 'k', title: 'Second', x: 384, y: 24, width: 340, height: 320 },
+            { id: 'wall', title: 'Reserved', x: 24, y: 384, width: 700, height: 320 }],
+          arrows: [{ from: 'a', to: 'c' }, { from: 'd', to: 'f' }]
+        };
+        if (reverse) { fixture.groups.reverse(); fixture.positions.reverse(); }
+        await boot(page, [], { state: { discussionTopics: ['a', 'b', 'c', 'd', 'e', 'f'].map(id => topic(id)), discussionCanvas: fixture } });
+        await canvas(page);
+        await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+        const result = await saved(page);
+        const groups = result.discussionCanvas.groups;
+        for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+          const a = groups[i], b = groups[j];
+          expect(a.x >= b.x + b.width || a.x + a.width <= b.x || a.y >= b.y + b.height || a.y + a.height <= b.y).toBe(true);
+        }
+        for (const id of ['e', 'f']) {
+          const position = result.discussionCanvas.positions.find(position => position.topicId === id);
+          for (const group of groups) {
+            expect(position.x >= group.x + group.width || position.x + 300 <= group.x ||
+              position.y >= group.y + group.height || position.y + 256 <= group.y).toBe(true);
+          }
+        }
+        const canonical = { groups: [...groups].sort((a, b) => a.id.localeCompare(b.id)),
+          positions: [...result.discussionCanvas.positions].sort((a, b) => a.topicId.localeCompare(b.topicId)) };
+        if (expected) expect(canonical).toEqual(expected);
+        else expected = canonical;
+        await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+        expect(await saved(page)).toEqual(result);
+      } finally { await context.close(); }
+    }
+  });
+
+  test('Auto-layout rejects an exhausted canvas atomically after planning an affected group', async ({ page }) => {
+    const time = new Date('2026-06-01T12:00:00Z');
+    await page.clock.install({ time }); await page.clock.pauseAt(time);
+    const fixture = {
+      positions: [{ topicId: 'a', x: 24, y: 60, groupId: 'g' }, { topicId: 'b', x: 524, y: 80, groupId: 'g' },
+        { topicId: 'c', x: 1400, y: 24 }, { topicId: 'd', x: 1800, y: 30 }],
+      groups: [{ id: 'g', title: 'Can arrange', x: 0, y: 0, width: 1000, height: 1000 },
+        { id: 'right', title: 'Reserved', x: 1000, y: 0, width: 7000, height: 8000 },
+        { id: 'below', title: 'Reserved', x: 0, y: 1000, width: 1000, height: 7000 }],
+      arrows: [{ from: 'a', to: 'b' }]
+    };
+    const state = snapshot([], { discussionTopics: ['a', 'b', 'c', 'd'].map(id => topic(id)), discussionCanvas: fixture });
+    const { remote } = await boot(page, [], { github: true, state, remote: { state } });
+    await connect(page); await canvas(page);
+    const before = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    await expect(page.locator('#toast.show')).toHaveText('Auto-layout could not fit within the available canvas space.');
     expect(await saved(page)).toEqual(before);
+    await page.clock.runFor(45000);
+    expect(remote.writes).toHaveLength(0);
   });
 
   for (const width of [1400, 390]) for (const scheme of ['light', 'dark']) {
+    test(`Auto-layout automatic space preview ${width} ${scheme}`, async ({ browser }, testInfo) => {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, hasTouch: width === 390, isMobile: width === 390 });
+      try {
+        const page = await context.newPage();
+        const x = width === 1400 ? 400 : 24;
+        const fixture = {
+          positions: [{ topicId: 'a', x: x + 16, y: 80, groupId: 'g' }, { topicId: 'b', x: x + 32, y: 88, groupId: 'g' }],
+          groups: [{ id: 'g', title: 'Release plan', x, y: 24, width: 340, height: 320, color: 'cyan' },
+            ...(width === 1400 ? [
+              { id: 'right', title: 'Other work', x: 780, y: 24, width: 340, height: 320, color: 'orange' },
+              { id: 'below', title: 'Reserved', x: 400, y: 384, width: 340, height: 320, color: 'purple' }
+            ] : [])],
+          arrows: [{ from: 'a', to: 'b' }]
+        };
+        await boot(page, [], { state: { discussionTopics: spacingTopics().slice(0, 2), discussionCanvas: fixture } });
+        await canvas(page);
+        await page.locator('#canvasViewport').dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(.65) / .002 });
+        await page.locator('#canvasExpand').click();
+        await page.screenshot({ path: testInfo.outputPath(`auto-layout-space-before-${width}-${scheme}.png`) });
+        const button = page.getByRole('button', { name: 'Auto-layout', exact: true });
+        if (width === 390) await button.tap(); else await button.click();
+        await page.screenshot({ path: testInfo.outputPath(`auto-layout-space-after-${width}-${scheme}.png`) });
+        const result = await saved(page);
+        const group = result.discussionCanvas.groups[0];
+        expect(group.height).toBeGreaterThan(320);
+        if (width === 1400) expect(group.x).toBeLessThan(x);
+        else expect(group).toMatchObject({ x, y: 24 });
+        expect(result.discussionCanvas.groups.slice(1)).toEqual(fixture.groups.slice(1));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+        await button.click();
+        expect(await saved(page)).toEqual(result);
+      } finally { await context.close(); }
+    });
+
     test(`Auto-layout preview and touch keyboard access ${width} ${scheme}`, async ({ browser }, testInfo) => {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, hasTouch: width === 390, isMobile: width === 390 });
       try {

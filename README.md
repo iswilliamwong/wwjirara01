@@ -229,18 +229,27 @@ below shorter cards. Viewing the denser cards never compacts or uploads layouts.
 **Auto-layout** arranges selected visible cards, or all visible cards when none
 are selected, into aligned rows and columns. It uses the current approximate
 visual reading order (top to bottom, then left to right), not arrow direction.
-The current column bands determine the column count, reduced to fit the available
-width. Rows have aligned top edges; columns and rows use a 24px gap, with each
-row's tallest rendered card determining the next row's start.
-Each group's cards and ungrouped cards are arranged separately, starting at their
-top-left extent. Frames, memberships, arrows, colors and List order stay unchanged.
-Hidden, collapsed and unselected cards keep their original reserved space;
-other frames remain obstacles, including their expanded footprint. Entire rows
-skip below obstacles, leaving additional space only where reservations require it.
-If any area cannot fit within its group or canvas bounds, nothing is saved and
-a short notification explains why. A successful layout is saved once through
-normal automatic sync. Repeating the action on an unchanged layout does not
-write again. Zoom and viewport size do not determine the layout.
+The current column bands and top-left extent are preferred, but other column
+counts and free regions are tried automatically. Rows have aligned top edges;
+columns and rows use a 24px gap, with each row's tallest rendered card determining
+the next row's start. Entire rows can skip reserved space.
+Each group's selected/visible cards and ungrouped cards are arranged separately.
+An affected group can grow without shrinking, or move as a whole if expansion is
+blocked. Its unselected or filtered members keep their exact positions relative
+to the frame and only translate with it; they do not participate in rearrangement.
+Unrelated groups, collapsed groups and unselected ungrouped cards never move.
+Their full shared footprints remain reserved, including collapsed frames' expanded
+bounds. Memberships, arrows, colors and List order stay unchanged.
+Planning first preserves affected groups' old locations, then retries available
+space without those old reservations and with larger frames placed first.
+It prefers 24px clearance around obstacles but permits touching edges when that
+is the only fit; cards and frames must never overlap. Alternate anchors, columns
+and group placements are bounded by the shared 8000-by-8000 canvas. If these
+automatic attempts cannot fit the whole layout, nothing is saved and a short
+notification reports the canvas-space limit, not a request to resize manually.
+A successful layout is saved once through normal automatic sync. Repeating the
+action on an unchanged layout does not write again. Zoom and viewport size do
+not determine the layout.
 Update older tabs/offline HTML before using compact spacing: clients that still
 draw fixed-height cards can show overlaps even though the saved layout is valid.
 
