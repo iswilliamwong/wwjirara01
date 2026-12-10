@@ -26,6 +26,8 @@ action, followed by **Replace with GitHub data**, each with its own tray icon.
 **Replace with GitHub data** replaces this browser's tracker data with the remote
 version; it does not export a file. Unsynced changes are removed from the current
 data after confirmation, with a browser recovery copy kept.
+When GitHub changes block uploads, **Replace with GitHub data** in the status
+message runs the same action with the same safeguards, even with the sync panel closed.
 
 | Compared content | Upload to GitHub | Replace with GitHub data |
 | --- | --- | --- |

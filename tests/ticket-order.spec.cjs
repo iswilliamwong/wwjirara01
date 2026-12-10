@@ -113,7 +113,7 @@ const configRow = (page, value) => page.locator('.config-row[data-option="' + va
 
 test.describe('two-direction GitHub sync', () => {
   const upload = page => page.locator('#syncGithub');
-  const download = page => page.getByRole('button', { name: 'Replace with GitHub data', exact: true });
+  const download = page => page.locator('#loadGithubUpdates');
   const status = page => page.locator('#githubSyncState');
   const edit = async (page, text) => {
     const summary = row(page, 'TEST-1').locator('.mobile-card-toggle');
@@ -230,6 +230,112 @@ test.describe('two-direction GitHub sync', () => {
     await expect(status(page)).toHaveText('Synced');
     expect(remote.state.tickets[0].remarks).toBe('Mobile manual upload');
     expect(remote.writes).toHaveLength(1);
+  });
+
+  for (const width of [1400, 320]) {
+    test(width + 'px inline replacement shares conflict, cancellation, recovery and in-flight safeguards', async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { remote, errors } = await boot(page, [ticket(1)], { github: true });
+      await connect(page);
+      await edit(page, 'Keep local recovery');
+      const before = await saved(page);
+      remote.state.tickets[0].remarks = 'Remote replacement';
+      remote.sha = 'inline-conflict';
+      await page.locator('#managementTools').evaluate(element => { element.open = false; });
+      await page.locator('#syncGithubNow').click();
+      await expect(status(page)).toHaveText('Conflict');
+      const action = page.getByRole('button', { name: 'Replace with GitHub data', exact: true });
+      await expect(action).toHaveAttribute('id', 'replaceGithubNow');
+      await expect(action).toBeEnabled();
+      await expect(download(page)).toBeEnabled();
+      await expect(upload(page)).toBeDisabled();
+      await page.keyboard.press('Tab');
+      await action.focus();
+      expect(await action.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('solid');
+      const box = await action.boundingBox();
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      if (width === 320) expect(box.height).toBeGreaterThanOrEqual(44);
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.locator('#githubStatus').screenshot({ path: testInfo.outputPath('inline-replace-' + colorScheme + '.png') });
+      }
+      page.removeAllListeners('dialog');
+      page.on('dialog', dialog => dialog.dismiss());
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#githubStatusDetail')).toContainText('Local changes kept');
+      expect(await saved(page)).toEqual(before);
+      expect(await backups(page)).toEqual([]);
+      expect(remote.writes).toHaveLength(0);
+      await expect(action).toBeEnabled();
+      await expect(page.locator('#managementTools')).not.toHaveAttribute('open');
+
+      page.removeAllListeners('dialog');
+      page.on('dialog', dialog => dialog.accept());
+      let release;
+      remote.beforeRead = () => new Promise(resolve => { release = resolve; });
+      await action.click();
+      await expect.poll(() => !!release).toBe(true);
+      await expect(action).toBeDisabled();
+      await expect(download(page)).toBeDisabled();
+      const reads = remote.reads;
+      await page.locator('#replaceGithubNow').dispatchEvent('click');
+      await download(page).dispatchEvent('click');
+      expect(remote.reads).toBe(reads);
+      remote.beforeRead = null;
+      release();
+      await expect(status(page)).toHaveText('Synced');
+      expect((await saved(page)).tickets[0].remarks).toBe('Remote replacement');
+      expect((await backups(page))[0].tickets).toEqual(before.tickets);
+      await expect(page.locator('#replaceGithubNow')).toBeHidden();
+      await expect(page.locator('#replaceGithubNow')).toBeDisabled();
+      await expect(download(page)).toBeDisabled();
+      await expect(upload(page)).toBeDisabled();
+      expect(remote.writes).toHaveLength(0);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test('inline replacement handles remote-only changes and renders other errors as plain text', async ({ page }) => {
+    const { remote } = await boot(page, [ticket(1)], { github: true });
+    await connect(page);
+    remote.state.tickets[0].remarks = 'Remote-only update';
+    remote.sha = 'remote-only-inline';
+    await checkGithub(page);
+    const action = page.locator('#replaceGithubNow');
+    await expect(action).toBeEnabled();
+    await expect(page.locator('#githubReplaceMessage')).toHaveText('GitHub changed. Use Replace with GitHub data before uploading browser edits.');
+    await page.context().setOffline(true);
+    await expect(action).toBeDisabled();
+    await expect(download(page)).toBeDisabled();
+    await page.context().setOffline(false);
+    await expect(action).toBeEnabled();
+    await action.click();
+    await expect(status(page)).toHaveText('Synced');
+    expect((await saved(page)).tickets[0].remarks).toBe('Remote-only update');
+    expect(await backups(page)).toEqual([]);
+    await expect(action).toBeHidden();
+
+    await edit(page, 'Local conflict');
+    remote.state.tickets[0].remarks = 'Remote conflict';
+    remote.sha = 'unsafe-error';
+    await checkGithub(page);
+    const errorText = '<img src=x onerror=alert(1)> Replace with GitHub data';
+    await page.evaluate(message => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.includes('_conflict_backup_')) throw new Error(message);
+        return original.call(this, key, value);
+      };
+    }, errorText);
+    await action.click();
+    await expect(page.locator('#githubStatusMessage')).toContainText(errorText);
+    await expect(page.locator('#githubStatusMessage img, #githubStatusMessage button')).toHaveCount(0);
+    await expect(action).toBeDisabled();
+    await expect(download(page)).toBeDisabled();
+    expect((await saved(page)).tickets[0].remarks).toBe('Local conflict');
+    expect(remote.writes).toHaveLength(0);
+    await page.locator('#disconnectGithub').click();
+    await expect(action).toBeHidden();
   });
 
   test('continuous editing batches, manual upload is immediate, and clean or reverted data never repeats a write', async ({ page }) => {

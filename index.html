@@ -1106,7 +1106,7 @@
     <span class="github-indicator" id="githubSyncState" data-kind="warn">Unsynced</span>
     <span class="github-status-time" id="githubLastSync"></span>
   </div>
-  <div class="github-status-detail hidden" id="githubStatusDetail"><span id="githubStatusMessage"></span><span id="githubBatchMessage" class="hidden">Changes upload in 45-second batches. <button type="button" class="github-status-action" id="syncGithubNow">Upload to GitHub</button> sends browser changes now.</span></div>
+  <div class="github-status-detail hidden" id="githubStatusDetail"><span id="githubStatusMessage"></span><span id="githubReplaceMessage" class="hidden"><span id="githubReplaceBefore"></span><button type="button" class="github-status-action" id="replaceGithubNow" disabled>Replace with GitHub data</button><span id="githubReplaceAfter"></span></span><span id="githubBatchMessage" class="hidden">Changes upload in 45-second batches. <button type="button" class="github-status-action" id="syncGithubNow">Upload to GitHub</button> sends browser changes now.</span></div>
 </div>
 <div class="filter-summary hidden" id="folderPathPanel">
   <label for="folderPathValue">Open HTML folder:</label>
@@ -2223,6 +2223,8 @@
     updateLastUpdated();
   }
 
+  const githubConflictMessage = 'GitHub has newer version; local changes unsynced. Nothing was overwritten. Use Replace with GitHub data to reconcile; upload is paused.';
+
   function updateGithubStatus() {
     const dirty = topicDrafts.length > 0 || syncedTickets === null || syncContent() !== syncedTickets;
     const connected = !!(githubToken && githubSha);
@@ -2260,10 +2262,10 @@
     state.title = 'Compared with the latest successful GitHub check. Rechecked on return, every minute while visible, and before syncing.';
     document.getElementById('githubLastSync').textContent = lastGithubSyncAt ? 'Last sync: ' + new Date(lastGithubSyncAt).toLocaleString() : '';
     const detail = document.getElementById('githubStatusDetail');
+    const showReplace = connected && githubRemoteChanged;
+    const uploadConflict = showReplace && syncError === 'Sync failed; automatic sync paused: ' + githubConflictMessage;
     const message = [
-      syncError, githubCheckError,
-      githubRemoteChanged && !syncError.includes('Nothing was overwritten') ?
-        (dirty ? 'Both versions changed. Upload paused; choose Replace with GitHub data to replace browser data and keep a local recovery copy, or use Backup JSON to reconcile.' : 'GitHub changed. Use Replace with GitHub data before uploading browser edits.') : '',
+      uploadConflict ? '' : syncError, githubCheckError,
       topicDrafts.length ? 'Fix invalid discussion fields before syncing.' : '',
       recoveryNeedsRepair ? 'Repair browser recovery data or use Connection & recovery to reset it.' : '',
       connected && !navigator.onLine ? 'Reconnect to the internet to compare and sync.' :
@@ -2273,9 +2275,15 @@
     ].filter(Boolean).join(' ');
     const showBatch = connected && known && dirty && !githubBusy && !githubAutoPaused && !githubRemoteChanged &&
       !topicDrafts.length && !recoveryNeedsRepair;
-    document.getElementById('githubStatusMessage').textContent = message + (message && showBatch ? ' ' : '');
+    document.getElementById('githubStatusMessage').textContent = message + (message && (showBatch || showReplace) ? ' ' : '');
+    document.getElementById('githubReplaceMessage').classList.toggle('hidden', !showReplace);
+    document.getElementById('githubReplaceBefore').textContent = uploadConflict ?
+      'Sync failed; automatic sync paused: GitHub has newer version; local changes unsynced. Nothing was overwritten. Use ' :
+      dirty ? 'Both versions changed. Upload paused; choose ' : 'GitHub changed. Use ';
+    document.getElementById('githubReplaceAfter').textContent = uploadConflict ? ' to reconcile; upload is paused.' :
+      dirty ? ' to replace browser data and keep a local recovery copy, or use Backup JSON to reconcile.' : ' before uploading browser edits.';
     document.getElementById('githubBatchMessage').classList.toggle('hidden', !showBatch);
-    detail.classList.toggle('hidden', !message && !showBatch);
+    detail.classList.toggle('hidden', !message && !showBatch && !showReplace);
     document.getElementById('connectGithub').disabled = githubBusy;
     document.getElementById('rememberGithub').disabled = githubBusy;
     const uploadDisabled = githubBusy || !known || matches || githubRemoteChanged || topicDrafts.length > 0 || recoveryNeedsRepair;
@@ -2285,6 +2293,7 @@
     document.getElementById('resetBrowserData').disabled = githubBusy;
     const loadUpdates = document.getElementById('loadGithubUpdates');
     loadUpdates.disabled = githubBusy || !known || matches || topicDrafts.length > 0 || recoveryNeedsRepair;
+    document.getElementById('replaceGithubNow').disabled = loadUpdates.disabled;
     document.getElementById('githubDirections').classList.toggle('hidden', !connected);
     document.getElementById('githubCredentials').classList.toggle('hidden', connected);
     const options = document.getElementById('githubOptions');
@@ -2422,7 +2431,11 @@
   document.getElementById('checkGithubUpdates').addEventListener('click', checkGithubUpdates);
   document.getElementById('loadGithubUpdates').prepend(createUiIcon('download'));
   document.getElementById('syncGithub').prepend(createUiIcon('upload'));
-  document.getElementById('loadGithubUpdates').addEventListener('click', () => connectGithub(githubToken, true));
+  function replaceGithubData() {
+    if (!document.getElementById('loadGithubUpdates').disabled) connectGithub(githubToken, true);
+  }
+  document.getElementById('loadGithubUpdates').addEventListener('click', replaceGithubData);
+  document.getElementById('replaceGithubNow').addEventListener('click', replaceGithubData);
   document.getElementById('githubPanel').addEventListener('toggle', event => {
     if (event.target.open) checkGithubUpdates();
   });
@@ -2595,7 +2608,7 @@
       const remote = await fetchGithubState();
       compareGithubState(remote);
       if (githubRemoteChanged) {
-        throw new Error('GitHub has newer version; local changes unsynced. Nothing was overwritten. Use Replace with GitHub data to reconcile; upload is paused.');
+        throw new Error(githubConflictMessage);
       }
       if (syncContent() === githubRemoteContent) return;
       if (topicDrafts.length) return;
