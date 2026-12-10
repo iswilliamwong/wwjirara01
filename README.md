@@ -226,6 +226,19 @@ group containment and movement bounds retain the original 300-by-256 layout
 envelope for compatibility with older clients, so groups can retain some space
 below shorter cards. Viewing the denser cards never compacts or uploads layouts.
 
+**Auto-space** explicitly tightens spacing between selected visible cards, or
+all visible cards when none are selected. It closes oversized gaps between
+existing rows/columns using rendered card sizes and a 24px gap, keeping small
+offsets and the top/left anchors rather than imposing a new grid. Each group's
+cards are arranged separately; frames, memberships, arrows and List order stay
+unchanged. Hidden, collapsed and unselected cards keep their original reserved
+space; other frames remain obstacles, including their expanded footprint.
+Blocked cards may retain larger gaps. Existing overlaps are not untangled.
+Only safe moves are saved in one change through normal automatic sync. Repeating
+the action on an unchanged layout does not write again. Zoom is unaffected.
+Update older tabs/offline HTML before using compact spacing: clients that still
+draw fixed-height cards can show overlaps even though the saved layout is valid.
+
 Drag a card's body with mouse or touch; buttons and other interactive controls
 retain their normal behavior. Hold Shift while dragging
 to select text instead. Empty canvas space uses the hand tool by default:
