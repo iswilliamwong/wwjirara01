@@ -1166,7 +1166,7 @@
   </div>
   <div id="topicCanvasViewPanel" class="hidden">
     <div class="canvas-toolbar" role="group" aria-label="Canvas controls">
-      <button class="btn" id="canvasAutoSpace" title="Tighten spacing between visible cards">Auto-space</button>
+      <button class="btn" id="canvasAutoLayout" title="Arrange visible cards in aligned rows">Auto-layout</button>
       <button class="btn" id="removeCanvasArrow" hidden disabled aria-label="Remove selected arrow" title="Remove selected arrow"></button>
       <button class="btn" id="canvasZoomOut" aria-label="Zoom out" title="Zoom out">−</button>
       <button class="btn" id="canvasZoomReset" aria-label="Reset zoom to 100%" title="Reset zoom to 100%">100%</button>
@@ -3421,8 +3421,8 @@
   const canvasInteractive = 'button, input, textarea, select, summary, a, [contenteditable="true"], .topic-actions, .canvas-select';
   function updateCanvasGroupButton() {
     document.getElementById('addCanvasGroup').textContent = selectedCanvasTopics.size > 1 ? 'Group selected' : '+ Group';
-    document.getElementById('canvasAutoSpace').title = selectedCanvasTopics.size ?
-      'Tighten spacing between selected cards' : 'Tighten spacing between visible cards';
+    document.getElementById('canvasAutoLayout').title = selectedCanvasTopics.size ?
+      'Arrange selected cards in aligned rows' : 'Arrange visible cards in aligned rows';
   }
   function selectCanvasTopic(id, toggle = false) {
     if (id !== null) clearCanvasArrowSelection();
@@ -4293,7 +4293,7 @@
     paintCanvas();
   }
 
-  function autoSpaceCanvas() {
+  function autoLayoutCanvas() {
     endCanvasPan();
     cancelCanvasMove();
     cancelCanvasConnection(false);
@@ -4310,65 +4310,84 @@
       partitions.get(key).push(position);
     }
     const gap = 24;
+    const noRoom = 'Not enough room for auto-layout. Free space or enlarge the group and try again.';
+    const byId = (a, b) => a.topicId < b.topicId ? -1 : a.topicId > b.topicId ? 1 : 0;
+    const bands = (positions, axis, size) => {
+      const result = [];
+      for (const position of [...positions].sort((a, b) => a[axis] - b[axis] || byId(a, b))) {
+        const end = position[axis] + cards.get(position.topicId)[size];
+        const band = result[result.length - 1];
+        if (band && position[axis] < band.end) {
+          band.positions.push(position);
+          band.end = Math.max(band.end, end);
+        } else result.push({ end, positions: [position] });
+      }
+      return result;
+    };
     for (const [groupId, positions] of partitions) {
       if (positions.length < 2) continue;
+      const group = next.groups.find(group => group.id === groupId);
+      const left = Math.min(...positions.map(position => position.x));
+      const right = group ? group.x + group.width : CANVAS_LIMIT;
+      const bottom = group ? group.y + group.height : CANVAS_LIMIT;
+      const width = Math.max(...positions.map(position => cards.get(position.topicId).width));
+      const columns = Math.min(bands(positions, 'x', 'width').length, Math.floor((right - left + gap) / (width + gap)));
+      if (columns < 1) {
+        showToast(noRoom);
+        return;
+      }
+      const ordered = bands(positions, 'y', 'height')
+        .flatMap(band => band.positions.sort((a, b) => a.x - b.x || a.y - b.y || byId(a, b)));
       const ids = new Set(positions.map(position => position.topicId));
       // Non-target cards keep their shared envelope, even when filtered or collapsed.
       const obstacles = [
-        ...next.positions.filter(position => !ids.has(position.topicId)).map(position =>
+        ...discussionCanvas.positions.filter(position => !ids.has(position.topicId)).map(position =>
           ({ ...position, width: CARD_WIDTH, height: Math.max(CARD_SLOT_HEIGHT, cards.get(position.topicId)?.height || 0) })),
         ...next.groups.filter(group => group.id !== groupId)
       ];
-      let moved;
-      do {
-        moved = false;
-        for (const [axis, size, cross, crossSize] of [['x', 'width', 'y', 'height'], ['y', 'height', 'x', 'width']]) {
-          // Overlapping projections stay together: preserve staggered rows/columns instead of making a grid.
-          const bands = [];
-          for (const position of [...positions].sort((a, b) => a[axis] - b[axis] || a.topicId.localeCompare(b.topicId))) {
-            const end = position[axis] + cards.get(position.topicId)[size];
-            const band = bands[bands.length - 1];
-            if (band && position[axis] <= band.end + gap) {
-              band.positions.push(position);
-              band.end = Math.max(band.end, end);
-            } else bands.push({ start: position[axis], end, positions: [position] });
-          }
-          for (let i = 1; i < bands.length; i++) {
-            const band = bands[i];
-            let shift = Math.max(0, band.start - bands[i - 1].end - gap);
-            for (const position of band.positions) {
-              const dimensions = cards.get(position.topicId);
-              for (const obstacle of obstacles) {
-                if (position[cross] < obstacle[cross] + obstacle[crossSize] + gap &&
-                    position[cross] + dimensions[crossSize] + gap > obstacle[cross] &&
-                    obstacle[axis] < position[axis] + dimensions[size]) {
-                  shift = Math.min(shift, Math.max(0, position[axis] - obstacle[axis] - obstacle[size] - gap));
-                }
+      let y = Math.min(...positions.map(position => position.y));
+      for (let i = 0; i < ordered.length; i += columns) {
+        const row = ordered.slice(i, i + columns);
+        const height = Math.max(...row.map(position => cards.get(position.topicId).height));
+        // Move a whole row past reservations, never individual cards off their grid.
+        let blocked;
+        do {
+          blocked = false;
+          for (let column = 0; column < row.length; column++) {
+            const x = left + column * (width + gap);
+            for (const obstacle of obstacles) {
+              if (x < obstacle.x + obstacle.width + gap && x + width + gap > obstacle.x &&
+                  y < obstacle.y + obstacle.height + gap && y + height + gap > obstacle.y) {
+                y = obstacle.y + obstacle.height + gap;
+                blocked = true;
               }
             }
-            if (!shift) continue;
-            band.positions.forEach(position => { position[axis] -= shift; });
-            band.start -= shift;
-            band.end -= shift;
-            moved = true;
           }
+        } while (blocked && y + Math.max(height, CARD_SLOT_HEIGHT) <= bottom);
+        if (y + Math.max(height, CARD_SLOT_HEIGHT) > bottom) {
+          showToast(noRoom);
+          return;
         }
-        // Each pass only decreases integer coordinates. Settle both axes so another press is a no-op.
-      } while (moved);
+        row.forEach((position, column) => {
+          position.x = left + column * (width + gap);
+          position.y = y;
+        });
+        y += height + gap;
+      }
     }
     const count = next.positions.filter((position, index) =>
       position.x !== discussionCanvas.positions[index].x || position.y !== discussionCanvas.positions[index].y).length;
     if (!count) {
-      announceCanvas('No safe spacing changes. Select more cards or move blocking items first.');
+      announceCanvas('No layout changes needed.');
       return;
     }
     if (commitCanvas(next)) {
       renderTopics();
-      document.getElementById('canvasAutoSpace').focus({ preventScroll: true });
-      announceCanvas('Spacing saved for ' + count + ' cards.');
+      document.getElementById('canvasAutoLayout').focus({ preventScroll: true });
+      announceCanvas('Layout saved for ' + count + ' cards.');
     }
   }
-  document.getElementById('canvasAutoSpace').addEventListener('click', autoSpaceCanvas);
+  document.getElementById('canvasAutoLayout').addEventListener('click', autoLayoutCanvas);
 
   for (const [id, view] of [['topicListView', 'list'], ['topicCanvasView', 'canvas']]) {
     document.getElementById(id).addEventListener('click', () => { topicView = view; renderTopics(); saveViewState(); });

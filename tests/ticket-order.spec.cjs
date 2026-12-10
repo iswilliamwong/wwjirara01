@@ -2274,8 +2274,8 @@ test.describe('discussion canvas', () => {
   });
 
   const looseCanvas = () => ({
-    positions: [{ topicId: 'a', x: 24, y: 24 }, { topicId: 'b', x: 724, y: 30 },
-      { topicId: 'c', x: 24, y: 560 }, { topicId: 'd', x: 740, y: 570 }],
+    positions: [{ topicId: 'a', x: 24, y: 24 }, { topicId: 'b', x: 724, y: 110 },
+      { topicId: 'c', x: 120, y: 560 }, { topicId: 'd', x: 740, y: 650 }],
     groups: [], arrows: [{ from: 'a', to: 'c' }, { from: 'b', to: 'd' }]
   });
   const spacingTopics = () => [
@@ -2284,7 +2284,7 @@ test.describe('discussion canvas', () => {
     topic('c', { title: 'Release checklist', remarks: 'Use the agreed scope.', color: 'lime' }),
     topic('d', { title: 'Next steps', color: 'magenta' })
   ];
-  test('Auto-space tightens rendered gaps without imposing a grid and persists once through sync and reload', async ({ page, browser }) => {
+  test('Auto-layout aligns staggered cards in rows and columns and persists once through sync and reload', async ({ page, browser }) => {
     const time = new Date('2026-06-01T12:00:00Z');
     await page.clock.install({ time }); await page.clock.pauseAt(time);
     const state = snapshot([], { discussionTopics: spacingTopics(), discussionCanvas: looseCanvas() });
@@ -2292,24 +2292,26 @@ test.describe('discussion canvas', () => {
     await connect(page); await canvas(page);
     const before = await saved(page);
     const heights = await page.locator('.canvas-card').evaluateAll(cards => Object.fromEntries(cards.map(card => [card.dataset.topic, card.offsetHeight])));
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).focus();
+    const path = await arrowHit(page, 'a', 'c').getAttribute('d');
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).focus();
     await page.keyboard.press('Enter');
     const result = (await saved(page)).discussionCanvas;
     expect(result.positions[0]).toEqual(looseCanvas().positions[0]);
-    expect(result.positions[1]).toEqual({ topicId: 'b', x: 348, y: 30 });
-    expect(result.positions[2]).toEqual({ topicId: 'c', x: 24, y: Math.max(24 + heights.a, 30 + heights.b) + 24 });
-    expect(result.positions[3].x - result.positions[1].x).toBe(16);
-    expect(result.positions[3].y - result.positions[2].y).toBe(10);
+    expect(result.positions[1]).toEqual({ topicId: 'b', x: 348, y: 24 });
+    expect(result.positions[2]).toEqual({ topicId: 'c', x: 24, y: 24 + Math.max(heights.a, heights.b) + 24 });
+    expect(result.positions[3].x).toBe(result.positions[1].x);
+    expect(result.positions[3].y).toBe(result.positions[2].y);
+    expect(await arrowHit(page, 'a', 'c').getAttribute('d')).not.toBe(path);
     expect(result.arrows).toEqual(looseCanvas().arrows);
     expect((await saved(page)).discussionTopics).toEqual(before.discussionTopics);
     const arranged = await saved(page);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(arranged);
     await page.clock.runFor(45000);
     await expect(page.locator('#githubSyncState')).toHaveText('Synced');
     expect(remote.writes).toHaveLength(1);
     expect(remote.state.discussionCanvas).toEqual(result);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     await page.clock.runFor(45000);
     expect(remote.writes).toHaveLength(1);
     const backup = await exportBackup(page);
@@ -2326,25 +2328,44 @@ test.describe('discussion canvas', () => {
     expect(errors).toEqual([]);
   });
 
-  test('Auto-space selection takes priority and leaves unselected cards and their reserved footprints intact', async ({ page }) => {
+  test('Auto-layout selection takes priority and leaves unselected cards and their reserved footprints intact', async ({ page }) => {
     const fixture = looseCanvas();
     fixture.positions.push({ topicId: 'block', x: 24, y: 210 });
     await boot(page, [], { state: { discussionTopics: [...spacingTopics(), topic('block')], discussionCanvas: fixture } });
     await canvas(page);
     for (const id of ['a', 'c']) await card(page, id).getByRole('checkbox').check();
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await position(page, 'c')).toEqual({ topicId: 'c', x: 24, y: 490 });
     for (const id of ['a', 'b', 'd', 'block']) expect(await position(page, id)).toEqual(fixture.positions.find(p => p.topicId === id));
     await expect(card(page, 'c').getByRole('checkbox')).toBeChecked();
     const arranged = await saved(page);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(arranged);
     await card(page, 'a').getByRole('checkbox').uncheck();
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(arranged);
   });
 
-  test('Auto-space respects groups, filters, collapsed frames and hidden card reservations', async ({ page }) => {
+  test('Auto-layout produces identical shared coordinates across viewport, zoom and expanded modes', async ({ browser }) => {
+    let baseline;
+    for (const [width, zoom, expanded] of [[1400, 1, false], [390, .65, true], [1400, 1.5, true]]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      try {
+        const page = await context.newPage();
+        await boot(page, [], { state: { discussionTopics: spacingTopics(), discussionCanvas: looseCanvas() } });
+        await canvas(page);
+        if (expanded) await page.locator('#canvasExpand').click();
+        await page.locator('#canvasViewport').dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(zoom) / .002 });
+        await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+        const result = (await saved(page)).discussionCanvas;
+        if (baseline) expect(result).toEqual(baseline);
+        else baseline = result;
+        await expect(page.locator('#canvasZoomReset')).toHaveText(Math.round(zoom * 100) + '%');
+      } finally { await context.close(); }
+    }
+  });
+
+  test('Auto-layout respects groups, filters, collapsed frames and hidden card reservations', async ({ page }) => {
     const fixture = {
       positions: [{ topicId: 'a', x: 40, y: 80, groupId: 'g' }, { topicId: 'b', x: 40, y: 700, groupId: 'g' },
         { topicId: 'hidden', x: 40, y: 300, groupId: 'g' }, { topicId: 'c', x: 1416, y: 80, groupId: 'k' },
@@ -2361,60 +2382,99 @@ test.describe('discussion canvas', () => {
     await expect(page.locator('.canvas-select input:checked')).toHaveCount(0);
     await page.locator('#topicSearch').fill('Keep');
     const path = await arrowHit(page, 'a', 'b').getAttribute('d');
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await position(page, 'b')).toEqual({ topicId: 'b', x: 40, y: 580, groupId: 'g' });
     expect(await position(page, 'f')).toEqual({ topicId: 'f', x: 2600, y: 644 });
     for (const id of ['a', 'hidden', 'c', 'd', 'e']) expect(await position(page, id)).toEqual(fixture.positions.find(p => p.topicId === id));
     expect((await saved(page)).discussionCanvas.groups).toEqual(fixture.groups);
     expect(await arrowHit(page, 'a', 'b').getAttribute('d')).not.toBe(path);
     const result = await saved(page);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(result);
     await page.locator('#topicSearch').fill('');
     await page.locator('.canvas-group[data-group="k"] .canvas-group-toggle').click();
     expect(await position(page, 'd')).toEqual(fixture.positions[4]);
   });
 
-  test('Auto-space closes legacy short-card gaps and preserves bottom-edge shared bounds', async ({ page }) => {
+  test('Auto-layout closes legacy short-card gaps and preserves bottom-edge shared bounds', async ({ page }) => {
     const fixture = { positions: [
       { topicId: 'a', x: 7700, y: 7144 }, { topicId: 'b', x: 7700, y: 7424 }, { topicId: 'c', x: 7700, y: 7744 }
     ], groups: [], arrows: [{ from: 'a', to: 'b' }] };
     await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b'), topic('c')], discussionCanvas: fixture } });
     await canvas(page);
     const height = await card(page, 'a').evaluate(card => card.offsetHeight);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     const result = (await saved(page)).discussionCanvas;
     expect(result.positions).toEqual(fixture.positions.map((position, index) => ({ ...position, y: 7144 + index * (height + 24) })));
     expect(height + 24).toBeLessThan(256);
     expect(result.positions.every(p => p.x + 300 <= 8000 && p.y + 256 <= 8000)).toBe(true);
     const before = await saved(page);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(before);
     await page.reload(); await page.locator('#topicsTab').click();
     expect((await saved(page)).discussionCanvas).toEqual(result);
   });
 
-  test('Auto-space leaves blocked, overlapping and empty scopes unchanged without writes', async ({ page }) => {
+  test('Auto-layout moves whole aligned rows around full collapsed frames, using visual order rather than list or arrow order', async ({ page }) => {
+    const fixture = looseCanvas();
+    fixture.positions.reverse();
+    fixture.groups.push({ id: 'reserved', title: 'Reserved area', x: 348, y: 24, width: 340, height: 320 });
+    fixture.arrows = [{ from: 'd', to: 'a' }];
+    await boot(page, [], { state: { discussionTopics: spacingTopics().reverse(), discussionCanvas: fixture } });
+    await canvas(page);
+    await page.locator('.canvas-group[data-group="reserved"] .canvas-group-toggle').click();
+    const before = await saved(page);
+    const heights = await page.locator('.canvas-card').evaluateAll(cards => Object.fromEntries(cards.map(card => [card.dataset.topic, card.offsetHeight])));
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    const result = (await saved(page)).discussionCanvas;
+    expect(await position(page, 'a')).toEqual({ topicId: 'a', x: 24, y: 368 });
+    expect(await position(page, 'b')).toEqual({ topicId: 'b', x: 348, y: 368 });
+    expect(await position(page, 'c')).toEqual({ topicId: 'c', x: 24, y: 368 + Math.max(heights.a, heights.b) + 24 });
+    expect((await position(page, 'd')).y).toBe((await position(page, 'c')).y);
+    expect(result.positions.map(p => p.topicId)).toEqual(fixture.positions.map(p => p.topicId));
+    expect(result.groups).toEqual(fixture.groups);
+    expect(result.arrows).toEqual(fixture.arrows);
+    expect((await saved(page)).discussionTopics).toEqual(before.discussionTopics);
+    const arranged = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    expect(await saved(page)).toEqual(arranged);
+  });
+
+  test('Auto-layout leaves cards untouched when aligned rows exceed the canvas shared bounds', async ({ page }) => {
+    const fixture = { positions: [{ topicId: 'a', x: 7700, y: 7600 }, { topicId: 'b', x: 7700, y: 7744 }],
+      groups: [], arrows: [] };
+    await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')], discussionCanvas: fixture } });
+    await canvas(page);
+    const before = await saved(page);
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    await expect(page.locator('#toast.show')).toContainText('Not enough room');
+    expect(await saved(page)).toEqual(before);
+  });
+
+  test('Auto-layout rejects an unfit group atomically, including already planned partitions, without writes', async ({ page }) => {
     const time = new Date('2026-06-01T12:00:00Z');
     await page.clock.install({ time }); await page.clock.pauseAt(time);
-    const fixture = { positions: [{ topicId: 'a', x: 40, y: 80 }, { topicId: 'b', x: 40, y: 500 }],
-      groups: [{ id: 'block', title: 'Existing overlap', x: 24, y: 450, width: 340, height: 320 }], arrows: [] };
-    const state = snapshot([], { discussionTopics: [topic('a'), topic('b')], discussionCanvas: fixture });
+    const fixture = { positions: [
+      { topicId: 'a', x: 24, y: 24 }, { topicId: 'b', x: 740, y: 40 },
+      { topicId: 'c', x: 1024, y: 72, groupId: 'tight' }, { topicId: 'd', x: 1040, y: 88, groupId: 'tight' }
+    ], groups: [{ id: 'tight', title: 'Too small', x: 1000, y: 24, width: 340, height: 320 }], arrows: [] };
+    const state = snapshot([], { discussionTopics: ['a', 'b', 'c', 'd'].map(id => topic(id)), discussionCanvas: fixture });
     const { remote } = await boot(page, [], { github: true, state, remote: { state } });
     await connect(page); await canvas(page);
     const before = await saved(page);
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
     expect(await saved(page)).toEqual(before);
-    await expect(page.locator('#canvasAnnouncement')).toContainText('No safe spacing changes');
+    await expect(page.locator('#toast.show')).toContainText('Not enough room');
     await page.locator('#topicSearch').fill('not present');
-    await page.getByRole('button', { name: 'Auto-space', exact: true }).click();
+    await page.getByRole('button', { name: 'Auto-layout', exact: true }).click();
+    await expect(page.locator('#canvasAnnouncement')).toContainText('No layout changes needed');
     await page.clock.runFor(45000);
     expect(remote.writes).toHaveLength(0);
     expect(await saved(page)).toEqual(before);
   });
 
   for (const width of [1400, 390]) for (const scheme of ['light', 'dark']) {
-    test(`Auto-space preview and touch keyboard access ${width} ${scheme}`, async ({ browser }, testInfo) => {
+    test(`Auto-layout preview and touch keyboard access ${width} ${scheme}`, async ({ browser }, testInfo) => {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, hasTouch: width === 390, isMobile: width === 390 });
       try {
         const page = await context.newPage();
@@ -2423,14 +2483,17 @@ test.describe('discussion canvas', () => {
         await canvas(page);
         await page.locator('#canvasViewport').dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(.65) / .002 });
         await page.locator('#canvasExpand').click();
-        const button = page.getByRole('button', { name: 'Auto-space', exact: true });
+        const button = page.getByRole('button', { name: 'Auto-layout', exact: true });
         await expect(button).toBeVisible();
         expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44);
-        await page.screenshot({ path: testInfo.outputPath(`auto-space-before-${width}-${scheme}.png`) });
+        await page.screenshot({ path: testInfo.outputPath(`auto-layout-before-${width}-${scheme}.png`) });
         if (width === 390) await button.tap(); else { await button.focus(); await page.keyboard.press('Space'); }
-        await page.screenshot({ path: testInfo.outputPath(`auto-space-after-${width}-${scheme}.png`) });
+        await page.screenshot({ path: testInfo.outputPath(`auto-layout-after-${width}-${scheme}.png`) });
         const result = await saved(page);
         expect(result.discussionCanvas.positions[1].x).toBe(348);
+        expect(result.discussionCanvas.positions[1].y).toBe(24);
+        expect(result.discussionCanvas.positions[3].x).toBe(348);
+        expect(result.discussionCanvas.positions[3].y).toBe(result.discussionCanvas.positions[2].y);
         expect(result.discussionCanvas.positions[2].y).toBeLessThan(300);
         await expect(page.locator('#canvasZoomReset')).toHaveText('65%');
         expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);

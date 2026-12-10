@@ -226,16 +226,21 @@ group containment and movement bounds retain the original 300-by-256 layout
 envelope for compatibility with older clients, so groups can retain some space
 below shorter cards. Viewing the denser cards never compacts or uploads layouts.
 
-**Auto-space** explicitly tightens spacing between selected visible cards, or
-all visible cards when none are selected. It closes oversized gaps between
-existing rows/columns using rendered card sizes and a 24px gap, keeping small
-offsets and the top/left anchors rather than imposing a new grid. Each group's
-cards are arranged separately; frames, memberships, arrows and List order stay
-unchanged. Hidden, collapsed and unselected cards keep their original reserved
-space; other frames remain obstacles, including their expanded footprint.
-Blocked cards may retain larger gaps. Existing overlaps are not untangled.
-Only safe moves are saved in one change through normal automatic sync. Repeating
-the action on an unchanged layout does not write again. Zoom is unaffected.
+**Auto-layout** arranges selected visible cards, or all visible cards when none
+are selected, into aligned rows and columns. It uses the current approximate
+visual reading order (top to bottom, then left to right), not arrow direction.
+The current column bands determine the column count, reduced to fit the available
+width. Rows have aligned top edges; columns and rows use a 24px gap, with each
+row's tallest rendered card determining the next row's start.
+Each group's cards and ungrouped cards are arranged separately, starting at their
+top-left extent. Frames, memberships, arrows, colors and List order stay unchanged.
+Hidden, collapsed and unselected cards keep their original reserved space;
+other frames remain obstacles, including their expanded footprint. Entire rows
+skip below obstacles, leaving additional space only where reservations require it.
+If any area cannot fit within its group or canvas bounds, nothing is saved and
+a short notification explains why. A successful layout is saved once through
+normal automatic sync. Repeating the action on an unchanged layout does not
+write again. Zoom and viewport size do not determine the layout.
 Update older tabs/offline HTML before using compact spacing: clients that still
 draw fixed-height cards can show overlaps even though the saved layout is valid.
 
