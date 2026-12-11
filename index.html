@@ -670,6 +670,15 @@
   .topic-controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .topic-controls .search { min-width: 220px; }
   #topicsTable td { vertical-align: top; }
+  .topic-sort-heading {
+    font: inherit; color: inherit; background: none; border: 0; padding: 8px 0;
+    cursor: pointer; text-align: left;
+  }
+  .topic-sort-heading:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  #topicsTable th[aria-sort="ascending"] button::after { content: ' \2191'; }
+  #topicsTable th[aria-sort="descending"] button::after { content: ' \2193'; }
+  .topic-sort-controls { display: flex; gap: 8px; margin-bottom: 8px; }
+  .topic-sort-mobile { display: none; }
   #topicsTable [data-topic-field="title"] { min-width: 140px; }
   .topic-title { min-width: 140px; }
   .topic-title textarea { width: 100%; }
@@ -693,7 +702,6 @@
     background: color-mix(in srgb, var(--topic-color) 10%, var(--bg));
   }
   .topic-title .long-text[data-topic-color] textarea { color: var(--text-primary); }
-  #topicsTable [data-topic-field="project"] { width: 80px; }
   #topicsTable [data-topic-field="remarks"] { min-width: 160px; }
   #topicsTable [data-topic-field="lastReview"] { width: 110px; }
   #topicsTable [data-topic-field="edd"], #ticketsView .date-input { width: 135px; }
@@ -893,6 +901,9 @@
     .toolbar-actions > .btn { flex: 1 1 auto; }
     .topic-controls > * { flex: 1 1 100%; min-width: 0; }
     .topic-controls .search { min-width: 0; }
+    .topic-sort-mobile { display: inline-block; min-height: 44px; }
+    #topicManualOrder { display: none; }
+    .topic-sort-controls { flex-wrap: wrap; }
     .empty { padding: 32px 12px; }
     .empty-actions { flex-direction: column; }
     .danger-zone .btn { white-space: normal; }
@@ -968,7 +979,7 @@
     .ticket-remarks .long-text { min-width: 0; }
     .long-text-toggle { min-height: 44px; font-size: 14px; }
     .ticket-remarks .delete-btn { flex: 0 0 auto; min-height: 40px; min-width: 40px; }
-    #topicsTable [data-topic-field="project"], #topicsTable [data-topic-field="lastReview"],
+    #topicsTable [data-topic-field="lastReview"],
     #topicsTable [data-topic-field="edd"], #ticketsView .date-input { width: 100%; }
     .action-owner-input, .status-select { width: 100%; max-width: none; }
     .prefix-header td { display: block; }
@@ -1154,7 +1165,6 @@
     <select class="select" id="topicStatusFilter" aria-label="Discussion status filter"></select>
     <select class="select" id="topicPriorityFilter" aria-label="Discussion priority filter"></select>
     <select class="select" id="topicOwnerFilter" aria-label="Discussion action owner filter"></select>
-    <select class="select" id="topicProjectFilter" aria-label="Discussion Jira Project filter"></select>
   </div>
   <div class="topic-view-bar">
     <div class="filter-summary"><strong id="topicCount">0</strong> topics</div>
@@ -1197,8 +1207,28 @@
     <span id="canvasAnnouncement" class="sr-only" role="status" aria-live="polite"></span>
   </div>
   <div class="table-wrap" id="topicListPanel">
+    <div class="topic-sort-controls">
+      <button class="btn" id="topicManualOrder" aria-pressed="true">Manual order</button>
+      <select class="select topic-sort-mobile" id="topicSortField" aria-label="Sort topics">
+        <option value="">Manual order</option>
+        <option value="title">Topic</option><option value="priority">Priority</option>
+        <option value="status">Status</option><option value="actionOwner">Action owner</option>
+        <option value="lastReview">Last review</option><option value="edd">EDD</option>
+        <option value="remarks">Remarks</option>
+      </select>
+      <button class="btn topic-sort-mobile" id="topicSortDirection" aria-label="Sort descending" disabled>Ascending</button>
+    </div>
     <table id="topicsTable">
-      <thead><tr><th>Topic</th><th>Jira Project</th><th>Priority</th><th>Status</th><th>Action owner</th><th>Last review</th><th>EDD</th><th>Remarks</th><th>Actions</th></tr></thead>
+      <thead><tr>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="title">Topic</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="priority">Priority</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="status">Status</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="actionOwner">Action owner</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="lastReview">Last review</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="edd">EDD</button></th>
+        <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="remarks">Remarks</button></th>
+        <th>Actions</th>
+      </tr></thead>
       <tbody id="topicsBody"></tbody>
     </table>
     <div class="empty hidden" id="topicsEmpty"></div>
@@ -1241,7 +1271,6 @@
     <h2 id="topicModalTitle">Add discussion topic</h2>
     <div class="form-group"><label for="topicTitle">Topic *</label><input id="topicTitle" type="text"></div>
     <div class="form-row">
-      <div class="form-group"><label for="topicProject">Jira Project (optional)</label><input id="topicProject" type="text"></div>
       <div class="form-group"><label for="topicPriority">Priority</label><select id="topicPriority"></select></div>
       <div class="form-group"><label for="topicStatus">Status</label><select id="topicStatus"></select></div>
       <div class="form-group"><label for="topicOwner">Action owner</label><select id="topicOwner"></select></div>
@@ -1417,6 +1446,8 @@
   let discussionTopics = [];
   let discussionCanvas = { positions: [], groups: [], arrows: [] };
   let topicView = 'list';
+  let topicSort = { field: '', direction: 'ascending' };
+  const TOPIC_SORT_FIELDS = ['title', 'priority', 'status', 'actionOwner', 'lastReview', 'edd', 'remarks'];
   let canvasZoom = 1;
   const CANVAS_LIMIT = 8000;
   const CARD_WIDTH = 300;
@@ -1537,7 +1568,6 @@
       if (!topic || typeof topic !== 'object' || Array.isArray(topic) ||
           typeof topic.id !== 'string' || !topic.id || ids.has(topic.id) ||
           typeof topic.title !== 'string' || !topic.title.trim() ||
-          typeof topic.project !== 'string' || (topic.project && !/^[A-Z][A-Z0-9]*$/.test(topic.project)) ||
           !options.topicStatuses.some(item => item.value === topic.status) ||
           (topic.priority !== undefined && (typeof topic.priority !== 'string' || (topic.priority && !options.priorities.some(item => item.value === topic.priority)))) ||
           !['actionOwner', 'lastReview', 'edd', 'remarks'].every(field => typeof topic[field] === 'string') ||
@@ -1550,17 +1580,24 @@
         throw new Error('Invalid topic color: choose Blue, Purple, Teal, Green, Orange, Pink, or remove the color field');
       }
       ids.add(topic.id);
-      return { ...topic, priority: topic.priority || '' };
+      const normalized = { ...topic, priority: topic.priority || '' };
+      delete normalized.project;
+      return normalized;
     });
+  }
+
+  function normalizeTicketTopic(ticket, options) {
+    if (ticket.discussionTopic === undefined) return ticket;
+    return { ...ticket, discussionTopic: normalizeTopics([ticket.discussionTopic], options)[0] };
   }
 
   function normalizeTopicDrafts(data, topics) {
     if (!Array.isArray(data)) throw new Error('Invalid discussion drafts');
     const keys = new Set();
-    return data.map(draft => {
+    return data.filter(draft => draft?.field !== 'project').map(draft => {
       if (!draft || typeof draft !== 'object' ||
           !topics.some(topic => topic.id === draft.topicId) ||
-          !['title', 'project', 'lastReview', 'edd', 'remarks'].includes(draft.field) ||
+          !['title', 'lastReview', 'edd', 'remarks'].includes(draft.field) ||
           typeof draft.value !== 'string' || keys.has(draft.topicId + ':' + draft.field)) {
         throw new Error('Invalid discussion draft');
       }
@@ -1692,9 +1729,8 @@
       if (lastReview && reviewAge(lastReview) === null) {
         throw new Error('Invalid Last review date for ' + ticketId(t));
       }
-      if (t.discussionTopic !== undefined) normalizeTopics([t.discussionTopic], options);
       return {
-        ...t,
+        ...normalizeTicketTopic(t, options),
         prefix,
         status: normalizeStatus(t.status, options, legacy),
         foDashboard: normalizeFoDashboard(t.foDashboard),
@@ -1708,8 +1744,7 @@
     });
   }
 
-  function readSnapshot(text) {
-    const state = JSON.parse(text);
+  function normalizeSnapshot(state) {
     if (!state || ![1, 2, 3, 4, 5, 6].includes(state.version) || !Array.isArray(state.tickets) ||
         !state.tickets.every(t => t && typeof t.prefix === 'string' && typeof t.num === 'string' &&
           ['desc', 'priority', 'type', 'status', 'lastReview', 'remarks', 'edd', 'actionOwner'].every(field => t[field] === undefined || typeof t[field] === 'string') &&
@@ -1727,17 +1762,18 @@
     const owners = state.version >= 5 ? validateOwners(state.actionOwners) :
       collectActionOwners(state.actionOwners || [], [...ticketList, ...allTopics(ticketList, topics)]);
     validateReferences(options, owners, ticketList, topics);
-    normalizeTopicDrafts(state.topicDrafts === undefined ? [] : state.topicDrafts, topics);
+    const drafts = normalizeTopicDrafts(state.topicDrafts === undefined ? [] : state.topicDrafts, topics);
     const canvas = normalizeCanvas(state.discussionCanvas, topics, state.version >= 6);
-    return { ...state, config: options, tickets: ticketList, discussionTopics: topics, actionOwners: owners, discussionCanvas: canvas };
+    return { ...state, config: options, tickets: ticketList, discussionTopics: topics, actionOwners: owners, discussionCanvas: canvas, topicDrafts: drafts };
   }
 
   function loadData() {
     let embedded = null;
     let recovery = null;
+    let migrateRecovery = false;
     if (expectedEmbeddedState.trim()) {
       try {
-        embedded = readSnapshot(expectedEmbeddedState);
+        embedded = normalizeSnapshot(JSON.parse(expectedEmbeddedState));
         fileBaseSavedAt = embedded.savedAt;
       } catch (error) {
         console.error('Cannot read embedded tracker data:', error);
@@ -1747,7 +1783,10 @@
     try {
       const raw = localStorage.getItem(RECOVERY_KEY);
       if (raw) {
-        recovery = readSnapshot(raw);
+        const stored = JSON.parse(raw);
+        recovery = normalizeSnapshot(stored);
+        migrateRecovery = allTopics(stored.tickets, stored.discussionTopics || []).some(topic => Object.hasOwn(topic, 'project')) ||
+          (stored.topicDrafts || []).length !== recovery.topicDrafts.length;
       }
     } catch (error) {
       console.error('Cannot read browser recovery data:', error);
@@ -1766,11 +1805,13 @@
       applyConfig(state.config);
       discussionTopics = state.discussionTopics;
       discussionCanvas = state.discussionCanvas;
-      topicDrafts = normalizeTopicDrafts(state.topicDrafts || [], discussionTopics);
+      topicDrafts = state.topicDrafts;
       actionOwners = state.actionOwners;
       stateSavedAt = state.savedAt;
       localDataExists = useRecovery || state.version >= 5 || tickets.length > 0 || discussionTopics.length > 0;
       if (useRecovery) {
+        // Keep the recovery timestamp and HTML base intact; this is not a local edit.
+        if (migrateRecovery) writeBrowserBackup(recovery);
         loadMessages.push('Recovered browser changes. Connect to GitHub to compare and sync them.');
       }
       return;
@@ -1787,6 +1828,10 @@
         if (!view || typeof view !== 'object' || Array.isArray(view)) throw new Error('Invalid saved view settings');
         const filters = view.filters || {};
         topicView = view.topicView === 'canvas' ? 'canvas' : 'list';
+        if (view.topicSort && TOPIC_SORT_FIELDS.includes(view.topicSort.field) &&
+            ['ascending', 'descending'].includes(view.topicSort.direction)) {
+          topicSort = { field: view.topicSort.field, direction: view.topicSort.direction };
+        }
         canvasZoom = typeof view.canvasZoom === 'number' && Number.isFinite(view.canvasZoom) &&
           view.canvasZoom >= 0.25 && view.canvasZoom <= 2 ? view.canvasZoom : 1;
         collapsedCanvasGroups.clear();
@@ -1809,6 +1854,7 @@
         hideDone = view.hideDoneDefaultApplied === true ? filters.hideDone === true : true;
         if (view.topicFilters && typeof view.topicFilters === 'object' && !Array.isArray(view.topicFilters)) {
           savedTopicFilters = view.topicFilters;
+          if (Object.hasOwn(view.topicFilters, 'project')) saveViewState();
         }
         if (view.collapsed && typeof view.collapsed === 'object' && !Array.isArray(view.collapsed)) {
           collapsed = view.collapsed;
@@ -2157,6 +2203,7 @@
         localStorage.setItem(VIEW_KEY, JSON.stringify({
           collapsed,
           topicView,
+          topicSort,
           canvasZoom,
           collapsedCanvasGroups: [...collapsedCanvasGroups],
           hideDoneDefaultApplied: true,
@@ -2164,8 +2211,7 @@
             search: document.getElementById('topicSearch').value,
             status: document.getElementById('topicStatusFilter').value,
             priority: document.getElementById('topicPriorityFilter').value,
-            owner: document.getElementById('topicOwnerFilter').value,
-            project: document.getElementById('topicProjectFilter').value
+            owner: document.getElementById('topicOwnerFilter').value
           },
           filters: { searchTerm, statusFilter, prefixFilter, typeFilter, actionOwnerFilter, priorityFilter, foDashboardFilter, eddMonthFilter, withoutEdd, reviewColorFilter, lastUpdateFrom, lastUpdateTo, hideDone }
         }));
@@ -2195,14 +2241,14 @@
     updateSaveStatus();
   }
 
-  function writeBrowserBackup() {
+  function writeBrowserBackup(state = { ...snapshot(), baseSavedAt: fileBaseSavedAt }) {
     if (recoveryNeedsRepair) {
       browserBackupError = 'Existing browser recovery data could not be validated; it was not overwritten.';
       return;
     }
     try {
-      localStorage.setItem(RECOVERY_KEY, JSON.stringify({ ...snapshot(), baseSavedAt: fileBaseSavedAt }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(tickets));
+      localStorage.setItem(RECOVERY_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.tickets));
       browserBackupError = '';
     } catch (error) {
       console.error('Browser backup failed:', error);
@@ -2371,8 +2417,8 @@
 
   async function fetchGithubState() {
     const file = await githubRequest('GET');
-    const state = readSnapshot(decodeGithubFile(file));
-    if (state.topicDrafts && state.topicDrafts.length) throw new Error('GitHub data contains unsaved discussion drafts; repair it before connecting.');
+    const state = normalizeSnapshot(JSON.parse(decodeGithubFile(file)));
+    if (state.topicDrafts.length) throw new Error('GitHub data contains unsaved discussion drafts; repair it before connecting.');
     return { sha: file.sha, state, tickets: state.tickets, topics: state.discussionTopics,
       owners: state.actionOwners, config: state.config, canvas: state.discussionCanvas };
   }
@@ -2745,7 +2791,7 @@
     try {
       const keys = updateConflictBackupButton();
       if (!keys.length) throw new Error('No local recovery copy found.');
-      const state = readSnapshot(localStorage.getItem(keys[keys.length - 1]));
+      const state = normalizeSnapshot(JSON.parse(localStorage.getItem(keys[keys.length - 1])));
       const blob = new Blob([JSON.stringify({ ...state, version: 8,
         discussionCanvas: normalizeCanvas(state.discussionCanvas, state.discussionTopics || []) }, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -2903,7 +2949,7 @@
     select.value = selected;
   }
 
-  function updateTopicFilterOptions(status, priority, owner, project) {
+  function updateTopicFilterOptions(status, priority, owner) {
     fillTopicSelect('topicStatusFilter', 'All statuses', TOPIC_STATUSES.map(value => ({ value, label: value })), status);
     fillTopicSelect('topicPriorityFilter', 'All priorities', [
       { value: 'none', label: 'No priority' }, ...PRIORITY_OPTIONS.map(value => ({ value, label: value }))
@@ -2913,11 +2959,6 @@
       { value: 'none', label: 'No action owner' },
       ...owners.map(name => ({ value: 'owner:' + name.toLowerCase(), label: name }))
     ], owner);
-    const projects = [...new Set(discussionTopics.map(topic => topic.project).concat(project.startsWith('project:') ? [project.slice(8)] : []).filter(Boolean))].sort();
-    fillTopicSelect('topicProjectFilter', 'All Jira Projects', [
-      { value: 'none', label: 'No Jira Project' },
-      ...projects.map(value => ({ value: 'project:' + value, label: value }))
-    ], project);
   }
 
   function applyTopicColor(title, topic) {
@@ -3119,6 +3160,35 @@
     }
   }, true);
 
+  function setTopicSort(field, direction = 'ascending') {
+    topicSort = { field, direction };
+    renderTopics();
+    saveViewState();
+  }
+
+  document.querySelectorAll('[data-topic-sort]').forEach(button => {
+    button.addEventListener('click', () => setTopicSort(button.dataset.topicSort,
+      topicSort.field === button.dataset.topicSort && topicSort.direction === 'ascending' ? 'descending' : 'ascending'));
+  });
+  document.getElementById('topicManualOrder').addEventListener('click', () => setTopicSort(''));
+  document.getElementById('topicSortField').addEventListener('change', event => setTopicSort(event.target.value));
+  document.getElementById('topicSortDirection').addEventListener('click', () =>
+    setTopicSort(topicSort.field, topicSort.direction === 'ascending' ? 'descending' : 'ascending'));
+
+  function sortedTopics(topics) {
+    if (!topicSort.field) return topics;
+    const { field, direction } = topicSort;
+    return topics.slice().sort((a, b) => {
+      const first = a[field].trim(), second = b[field].trim();
+      if (!first || !second) return first ? -1 : second ? 1 : 0;
+      const compared = field === 'priority' ? getPrioritySortValue(first) - getPrioritySortValue(second) :
+        ['lastReview', 'edd'].includes(field) ? first.localeCompare(second) :
+        first.localeCompare(second, undefined, { sensitivity: 'base', numeric: true });
+      // Stable sort retains the shared manual order for ties in either direction.
+      return direction === 'ascending' ? compared : -compared;
+    });
+  }
+
   function renderTopics(refresh = false) {
     endCanvasPan();
     clearCanvasArrowSelection();
@@ -3134,27 +3204,34 @@
     if (!TOPIC_STATUSES.includes(status)) status = '';
     if (priority !== 'none' && !PRIORITY_OPTIONS.includes(priority)) priority = '';
     if (owner !== 'none' && !collectActionOwners(actionOwners, discussionTopics).some(name => 'owner:' + name.toLowerCase() === owner)) owner = '';
-    const project = restored && typeof restored.project === 'string' && (restored.project === 'none' || restored.project.startsWith('project:')) ? restored.project : document.getElementById('topicProjectFilter').value;
     if (restored && typeof restored.search === 'string') document.getElementById('topicSearch').value = restored.search;
-    updateTopicFilterOptions(status, priority, owner, project);
+    updateTopicFilterOptions(status, priority, owner);
     const search = document.getElementById('topicSearch').value.trim().toLowerCase();
     const matching = topic =>
       (!status || topic.status === status) &&
       (!priority || (topic.priority || 'none') === priority) &&
       (!owner || (topic.actionOwner ? 'owner:' + topic.actionOwner.toLowerCase() : 'none') === owner) &&
-      (!project || (topic.project ? 'project:' + topic.project : 'none') === project) &&
-      (!search || [topic.title, topic.project, topic.status, topic.actionOwner, topic.remarks].some(value => value.toLowerCase().includes(search)));
-    if (!(status || priority || owner || project || search)) topicFilterResults = null;
+      (!search || [topic.title, topic.status, topic.actionOwner, topic.remarks].some(value => value.toLowerCase().includes(search)));
+    if (!(status || priority || owner || search)) topicFilterResults = null;
     else if (refresh || topicFilterResults === null) topicFilterResults = new Set(discussionTopics.filter(matching).map(topic => topic.id));
     const visible = topicFilterResults ? discussionTopics.filter(topic => topicFilterResults.has(topic.id) ||
       topicDrafts.some(draft => draft.topicId === topic.id)) : discussionTopics;
-    const visibleIds = visible.map(topic => topic.id);
+    const visibleIds = topicSort.field ? [] : visible.map(topic => topic.id);
+    document.querySelectorAll('[data-topic-sort]').forEach(button => {
+      button.closest('th').setAttribute('aria-sort', button.dataset.topicSort === topicSort.field ? topicSort.direction : 'none');
+    });
+    document.getElementById('topicManualOrder').setAttribute('aria-pressed', String(!topicSort.field));
+    document.getElementById('topicSortField').value = topicSort.field;
+    const directionButton = document.getElementById('topicSortDirection');
+    directionButton.disabled = !topicSort.field;
+    directionButton.textContent = topicSort.direction === 'ascending' ? 'Ascending' : 'Descending';
+    directionButton.setAttribute('aria-label', topicSort.direction === 'ascending' ? 'Sort descending' : 'Sort ascending');
     const tbody = document.getElementById('topicsBody');
-    tbody.replaceChildren(...visible.map(topic => {
+    tbody.replaceChildren(...sortedTopics(visible).map(topic => {
       const row = document.createElement('tr');
       row.dataset.topic = topic.id;
       const cells = [
-        ['Topic', 'title'], ['Jira Project', 'project'], ['Priority', 'priority'], ['Status', 'status'],
+        ['Topic', 'title'], ['Priority', 'priority'], ['Status', 'status'],
         ['Action owner', 'actionOwner'], ['Last review', 'lastReview'], ['EDD', 'edd'], ['Remarks', 'remarks']
       ];
       cells.forEach(([label, field]) => {
@@ -3176,9 +3253,6 @@
           if (field === 'title' || field === 'remarks') {
             control.className = 'remarks-input';
             control.rows = 2;
-          } else if (field === 'project') {
-            control.type = 'text';
-            control.className = 'remarks-input';
           } else {
             control.type = field === 'edd' && !(draft && draft.value && reviewAge(draft.value) === null) ? 'date' : 'text';
             if (control.type === 'text') {
@@ -4244,7 +4318,7 @@
       title.addEventListener('contextmenu', contextColor);
       const meta = document.createElement('p');
       meta.className = 'canvas-meta';
-      meta.textContent = [topic.project, topic.status, topic.priority, topic.actionOwner].filter(Boolean).join(' · ');
+      meta.textContent = [topic.status, topic.priority, topic.actionOwner].filter(Boolean).join(' · ');
       meta.title = meta.textContent;
       const remarks = document.createElement('p');
       remarks.className = 'canvas-remarks';
@@ -4528,6 +4602,10 @@
   });
 
   function reorderTopic(sourceId, targetId, after = false, focusAction = 'drag') {
+    if (topicSort.field) {
+      showToast('Choose Manual order before reordering topics.');
+      return;
+    }
     const byId = new Map(discussionTopics.map(topic => [topic.id, topic]));
     const source = byId.get(sourceId);
     const target = byId.get(targetId);
@@ -4556,11 +4634,9 @@
     if (!topic) { showToast('This topic no longer exists'); return; }
     const field = control.dataset.topicField;
     let value = control.value;
-    if (field === 'project') value = value.trim().toUpperCase();
     if (field === 'title' && finish) value = value.trim();
     const valid = !control.validity.badInput &&
       (field !== 'title' || !!value.trim()) &&
-      (field !== 'project' || !value || /^[A-Z][A-Z0-9]*$/.test(value)) &&
       (!['lastReview', 'edd'].includes(field) || !value || reviewAge(value) !== null) &&
       (field !== 'priority' || !value || PRIORITY_OPTIONS.includes(value)) &&
       (field !== 'status' || TOPIC_STATUSES.includes(value));
@@ -4572,7 +4648,7 @@
         saveData();
       }
       control.setAttribute('aria-invalid', 'true');
-      if (finish) showToast('Enter a valid ' + (field === 'project' ? 'Jira Project' : field));
+      if (finish) showToast('Enter a valid ' + field);
       return;
     }
     if (oldDraft) {
@@ -4618,10 +4694,9 @@
       control.type = 'date';
       control.value = value;
     }
-    if (finish && field === 'project') control.value = value;
     if (finish && field === 'title') control.value = value;
-    if (finish && (field === 'project' || field === 'actionOwner')) {
-      updateTopicFilterOptions(...['topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter', 'topicProjectFilter'].map(id => document.getElementById(id).value));
+    if (finish && field === 'actionOwner') {
+      updateTopicFilterOptions(...['topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter'].map(id => document.getElementById(id).value));
     }
     updateReviewColors();
   }
@@ -4631,7 +4706,6 @@
     editingTopicBase = topic ? JSON.stringify(topic) : '';
     document.getElementById('topicModalTitle').textContent = topic ? 'Edit discussion topic' : 'Add discussion topic';
     document.getElementById('topicTitle').value = topic ? topic.title : '';
-    document.getElementById('topicProject').value = topic ? topic.project : '';
     fillTopicSelect('topicPriority', '—', PRIORITY_OPTIONS.map(value => ({ value, label: value })), topic ? topic.priority : '');
     const statusSelect = document.getElementById('topicStatus');
     statusSelect.replaceChildren(...TOPIC_STATUSES.map(value => new Option(value, value)));
@@ -4673,16 +4747,15 @@
     else if (discussion) renderTopics();
     else resizeTableTextareas();
   }
-  ['topicSearch', 'topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter', 'topicProjectFilter'].forEach(id => {
+  ['topicSearch', 'topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter'].forEach(id => {
     document.getElementById(id).addEventListener(id === 'topicSearch' ? 'input' : 'change', () => { renderTopics(true); saveViewState(); });
   });
   document.getElementById('addTopic').addEventListener('click', () => openTopic());
   document.getElementById('cancelTopic').addEventListener('click', () => closeModal(document.getElementById('topicModal')));
   document.getElementById('saveTopic').addEventListener('click', () => {
     const title = document.getElementById('topicTitle').value.trim();
-    const project = document.getElementById('topicProject').value.trim().toUpperCase();
-    if (!title || (project && !/^[A-Z][A-Z0-9]*$/.test(project))) {
-      showToast('Enter a topic title and a valid optional Jira Project');
+    if (!title) {
+      showToast('Enter a topic title');
       return;
     }
     const existing = editingTopicId && discussionTopics.find(topic => topic.id === editingTopicId);
@@ -4692,7 +4765,7 @@
     }
     const id = existing ? existing.id : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const topic = {
-      ...(existing || {}), id, title, project,
+      ...(existing || {}), id, title,
       priority: document.getElementById('topicPriority').value,
       status: document.getElementById('topicStatus').value,
       actionOwner: document.getElementById('topicOwner').value,
@@ -5261,7 +5334,7 @@
   });
   bindOrderDrop(document.getElementById('topicsBody'), {
     kind: 'topic', attribute: 'topic', findItem: id => discussionTopics.find(topic => topic.id === id),
-    canMove: () => true, onMove: reorderTopic, invalidDrop: 'Drop on a visible discussion topic.'
+    canMove: () => !topicSort.field, onMove: reorderTopic, invalidDrop: 'Drop on a visible discussion topic.'
   });
   document.querySelectorAll('[data-config-list]').forEach(button => {
     const key = button.dataset.configList;
@@ -5433,8 +5506,7 @@
           description.value = t.desc || '';
           description.setAttribute('aria-label', 'Description for ' + id);
           if (t.discussionTopic) {
-            description.title = 'Converted from discussion: ' + t.discussionTopic.status +
-              (t.discussionTopic.project ? ' · ' + t.discussionTopic.project : '');
+            description.title = 'Converted from discussion: ' + t.discussionTopic.status;
           }
           addCell(wrapLongText(description, 'ticket:' + id + ':desc'), 'Description');
           addCell(createTicketSelect('priority', id, PRIORITY_OPTIONS, t.priority, PRIORITY_COLORS), 'Priority');
@@ -6144,7 +6216,7 @@
 
   document.getElementById('resetFiltersBtn').addEventListener('click', () => {
     if (!document.getElementById('topicsView').classList.contains('hidden')) {
-      ['topicSearch', 'topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter', 'topicProjectFilter'].forEach(id => { document.getElementById(id).value = ''; });
+      ['topicSearch', 'topicStatusFilter', 'topicPriorityFilter', 'topicOwnerFilter'].forEach(id => { document.getElementById(id).value = ''; });
       renderTopics(true);
       saveViewState();
       return;
@@ -6365,9 +6437,10 @@
     if (savedSync && typeof savedSync.tickets === 'string') {
       const previous = JSON.parse(savedSync.tickets);
       const previousConfig = previous.config === undefined ? DEFAULT_CONFIG : normalizeConfig(previous.config);
-      syncedTickets = Array.isArray(previous) ? syncContent(previous, collectActionOwners([], previous), [], DEFAULT_CONFIG, normalizeCanvas(undefined, [])) :
-        syncContent(previous.tickets, previous.actionOwners, normalizeTopics(previous.discussionTopics || [], previousConfig), previousConfig,
-          normalizeCanvas(previous.discussionCanvas, previous.discussionTopics || []));
+      const previousTickets = (Array.isArray(previous) ? previous : previous.tickets).map(ticket => normalizeTicketTopic(ticket, previousConfig));
+      const previousTopics = normalizeTopics(previous.discussionTopics || [], previousConfig);
+      syncedTickets = syncContent(previousTickets, Array.isArray(previous) ? collectActionOwners([], previousTickets) : previous.actionOwners,
+        previousTopics, previousConfig, normalizeCanvas(previous.discussionCanvas, previousTopics));
       if (typeof savedSync.lastSyncedAt === 'string' && Number.isFinite(Date.parse(savedSync.lastSyncedAt))) lastGithubSyncAt = savedSync.lastSyncedAt;
     }
     const localJiraBase = localStorage.getItem(JIRA_URL_KEY);

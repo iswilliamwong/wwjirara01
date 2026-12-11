@@ -156,21 +156,40 @@ ordering stays within its Jira Project; filtered-out items keep their positions.
 
 **Discussion topics** are stored with tickets and included in GitHub sync,
 browser recovery and JSON backups. Choose the Discussion tab and **Add topic**
-to create a topic without a Jira ticket ID. A new topic stays visible until
-filters are changed or re-applied. Edit fields directly in the table, using the
-date picker for EDD; invalid drafts remain in browser recovery and JSON backups
+to create a topic without a Jira ticket ID. Topics are not assigned to a Jira
+Project. A new topic stays visible until filters are changed or re-applied.
+Edit fields directly in the table, using the date picker for EDD; invalid
+drafts remain in browser recovery and JSON backups
 and must be fixed before syncing. Convert a topic by entering its Jira ticket
 ID from its Actions menu; its title, priority, owner, dates and remarks carry
 over, and the original topic details remain attached to the ticket. Duplicate
-ticket IDs are rejected. Filters keep their membership during edits until
-changed or re-applied.
+ticket IDs are rejected. The resulting ticket's Jira Project comes from its ID.
+Filters keep their membership during edits until changed or re-applied.
 
-Drag a topic's grip above or below any other topic, including one in a different
-Jira Project, without changing either topic's project. The up/down buttons also
-work on touch screens; focus the grip and use Arrow Up / Arrow Down with a
+Drag a topic's grip above or below any other visible topic. The up/down buttons
+also work on touch screens; focus the grip and use Arrow Up / Arrow Down with a
 keyboard. Escape cancels a drag. When filters are active, only visible topics
 exchange positions and hidden topics keep their slots. New topics appear last;
 editing, deleting or converting a topic keeps the remaining order.
+
+In **List**, select a column heading to sort ascending; select it again for
+descending. On mobile, use **Sort topics** and the direction button.
+**Manual order** restores the shared order. Priority uses the Config sort rank;
+dates sort chronologically, empty values stay last in both directions, and ties
+retain manual order. This preference is saved only in this browser's view settings.
+Sorting never changes shared topic order, Canvas positions, backups or GitHub data.
+Reorder controls are disabled until you return to Manual order.
+Inline edits keep rows and filter membership in place while typing; the next
+list refresh applies the selected sort to saved values. Invalid drafts remain
+visible and recoverable, and filters only refresh when changed or re-applied.
+
+Older snapshots and JSON backups still load. The tracker drops the retired
+`project` field from active topics and converted-topic history, and discards
+only obsolete Project drafts and filters. Other fields, including Jira ticket
+IDs and their Projects, are unaffected. New saves, backups and GitHub uploads
+omit the field. Its removal alone does not trigger a GitHub upload or conflict.
+Refresh older tabs and offline HTML copies before opening newly saved data
+containing topics: those copies still expect the retired field.
 
 Click or right-click the topic's **palette icon** to select one of **12 colors**:
 Blue, Purple, Teal, Green, Orange, Pink, Slate, Yellow, Red, Cyan, Lime or Magenta,
@@ -287,7 +306,7 @@ choose a group under the card's **Actions**; **No group** places it in a free
 spot outside frames. The group grows as needed when cards are assigned through
 the menu. A group's four-direction icon moves all members, including filtered-out
 topics. **Remove group** keeps its topics and their positions. Groups are not
-nested, and do not change a topic's Jira Project or Status.
+nested and do not change a topic's status.
 
 Drag the group's bottom-right corner to resize it. With a keyboard, focus that
 handle, press Space, adjust with arrows (Shift: 100px), then Enter to save or
