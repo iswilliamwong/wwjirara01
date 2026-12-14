@@ -3362,8 +3362,7 @@ test.describe('discussion canvas', () => {
       const trigger = card(page, 'a').locator('.topic-color-trigger');
       expect((await trigger.boundingBox()).width).toBeGreaterThanOrEqual(44);
       expect((await trigger.locator('svg').boundingBox()).width).toBe(14);
-      await page.locator('#canvasZoomOut').click();
-      await page.locator('#canvasZoomOut').click();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
       const before = await saved(page), hit = arrowHit(page, 'a', 'c'), point = await arrowPoint(hit);
       await page.touchscreen.tap(point.x, point.y);
       await expect(hit).toHaveAttribute('aria-pressed', 'true');
@@ -3388,6 +3387,65 @@ test.describe('discussion canvas', () => {
     } finally { await context.close(); }
   });
 
+  test('zoom buttons change exactly five percentage points, clamp wheel values and preserve local anchors without uploads', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 900 });
+    const time = new Date('2026-06-01T12:00:00Z');
+    await page.clock.install({ time }); await page.clock.pauseAt(time);
+    const state = snapshot([], { discussionTopics: [topic('a'), topic('b'), topic('c')], discussionCanvas: layout() });
+    const { remote } = await boot(page, [], { github: true, state, remote: { state } });
+    await connect(page); await canvas(page);
+    const before = await saved(page);
+    const plus = page.getByRole('button', { name: 'Zoom in by 5%', exact: true });
+    const minus = page.getByRole('button', { name: 'Zoom out by 5%', exact: true });
+    const viewport = page.locator('#canvasViewport');
+    const zoom = async () => {
+      await page.clock.runFor(300);
+      return page.evaluate(key => JSON.parse(localStorage.getItem(key)).canvasZoom, viewKey);
+    };
+    const center = () => viewport.evaluate(el => {
+      const scale = new DOMMatrix(getComputedStyle(el.querySelector('#topicCanvas')).transform).a;
+      return { x: (el.scrollLeft + el.clientWidth / 2) / scale, y: (el.scrollTop + el.clientHeight / 2) / scale };
+    });
+    await viewport.evaluate(el => { el.scrollLeft = 100; el.scrollTop = 100; });
+    const anchor = await center();
+    await plus.focus(); await page.keyboard.press('Enter');
+    await expect(plus).toBeFocused();
+    await expect(page.locator('#canvasZoomReset')).toHaveText('105%');
+    expect(await zoom()).toBe(1.05);
+    const moved = await center();
+    expect(Math.abs(moved.x - anchor.x)).toBeLessThan(1);
+    expect(Math.abs(moved.y - anchor.y)).toBeLessThan(1);
+    await page.keyboard.press('Space');
+    expect(await zoom()).toBe(1.1);
+    await page.locator('#canvasZoomReset').click();
+    await minus.click();
+    expect(await zoom()).toBe(.95);
+    await page.locator('#canvasZoomReset').click();
+    await viewport.dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(.63) / .002 });
+    expect(await zoom()).toBe(.63);
+    await plus.click(); expect(await zoom()).toBe(.68);
+    await minus.click(); expect(await zoom()).toBe(.63);
+    for (let i = 0; i < 8; i++) await minus.click();
+    expect(await zoom()).toBe(.25);
+    await expect(minus).toBeDisabled();
+    await page.locator('#canvasZoomReset').click();
+    await viewport.dispatchEvent('wheel', { metaKey: true, deltaY: -Math.log(1.98) / .002 });
+    expect(await zoom()).toBe(1.98);
+    await plus.click();
+    expect(await zoom()).toBe(2);
+    await expect(plus).toBeDisabled();
+    await minus.click();
+    expect(await zoom()).toBe(1.95);
+    await page.clock.runFor(45000);
+    expect(remote.writes).toHaveLength(0);
+    expect(await saved(page)).toEqual(before);
+    await page.reload(); await page.locator('#topicsTab').click();
+    await expect(page.locator('#canvasZoomReset')).toHaveText('195%');
+    await page.locator('#canvasZoomReset').click();
+    expect(await zoom()).toBe(1);
+    expect(await saved(page)).toEqual(before);
+  });
+
   test('zoom is browser-only and scaled card/group dragging uses shared coordinates', async ({ page }) => {
     const time = new Date('2026-06-01T12:00:00Z');
     await page.clock.install({ time });
@@ -3397,8 +3455,7 @@ test.describe('discussion canvas', () => {
     await connect(page);
     await canvas(page);
     const before = await saved(page);
-    await page.locator('#canvasZoomOut').click();
-    await page.locator('#canvasZoomOut').click();
+    for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
     await expect(page.locator('#canvasZoomReset')).toHaveText('50%');
     expect(await saved(page)).toEqual(before);
     await page.clock.runFor(45000);
@@ -3428,9 +3485,9 @@ test.describe('discussion canvas', () => {
     expect(await saved(page)).toEqual(arranged);
     await page.locator('#canvasZoomReset').click();
     await expect(page.locator('#canvasZoomReset')).toHaveText('100%');
-    for (let i = 0; i < 4; i++) await page.locator('#canvasZoomIn').click();
+    for (let i = 0; i < 20; i++) await page.locator('#canvasZoomIn').click();
     await expect(page.locator('#canvasZoomIn')).toBeDisabled();
-    for (let i = 0; i < 7; i++) await page.locator('#canvasZoomOut').click();
+    for (let i = 0; i < 35; i++) await page.locator('#canvasZoomOut').click();
     await expect(page.locator('#canvasZoomOut')).toBeDisabled();
     expect(await saved(page)).toEqual(arranged);
     await page.clock.runFor(300);
@@ -3442,8 +3499,7 @@ test.describe('discussion canvas', () => {
   test('edge-dot dragging at zoom creates arrows; invalid drops and Escape preserve data', async ({ page }) => {
     await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')] } });
     await canvas(page);
-    await page.locator('#canvasZoomOut').click();
-    await page.locator('#canvasZoomOut').click();
+    for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
     await card(page, 'a').focus();
     const port = card(page, 'a').locator('[data-side="right"]');
     await port.dragTo(card(page, 'b'));
@@ -3475,8 +3531,7 @@ test.describe('discussion canvas', () => {
       const page = await context.newPage();
       await boot(page, [], { state: { discussionTopics: [topic('a'), topic('b')] } });
       await canvas(page);
-      await page.locator('#canvasZoomOut').click();
-      await page.locator('#canvasZoomOut').click();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
       await card(page, 'a').locator('h3').tap();
       await card(page, 'a').locator('[data-side="right"]').scrollIntoViewIfNeeded();
       const from = await card(page, 'a').locator('[data-side="right"]').boundingBox(), to = await card(page, 'b').boundingBox();
@@ -3530,7 +3585,7 @@ test.describe('discussion canvas', () => {
     const before = await saved(page), viewport = page.locator('#canvasViewport');
     for (const zoom of [50, 150]) {
       await page.locator('#canvasZoomReset').click();
-      for (let i = 0; i < 2; i++) await page.locator(zoom === 50 ? '#canvasZoomOut' : '#canvasZoomIn').click();
+      for (let i = 0; i < 10; i++) await page.locator(zoom === 50 ? '#canvasZoomOut' : '#canvasZoomIn').click();
       await viewport.scrollIntoViewIfNeeded();
       await viewport.evaluate(el => { el.scrollLeft = 200; el.scrollTop = 100; });
       const rect = await viewport.boundingBox(), x = rect.x + 500, y = rect.y + 450;
@@ -3617,8 +3672,7 @@ test.describe('discussion canvas', () => {
       const top = await viewport.evaluate(el => el.scrollTop);
       await page.keyboard.press('ArrowDown');
       await expect.poll(() => viewport.evaluate(el => el.scrollTop)).toBeGreaterThan(top);
-      await page.locator('#canvasZoomOut').click();
-      await page.locator('#canvasZoomOut').click();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
       await viewport.evaluate(el => { el.scrollLeft = 0; el.scrollTop = 0; });
       await card(page, 'a').getByRole('checkbox').tap();
       await card(page, 'b').getByRole('checkbox').tap();
@@ -3649,7 +3703,7 @@ test.describe('discussion canvas', () => {
       expect((await toggle.boundingBox()).height).toBeGreaterThanOrEqual(44);
       await toggle.tap();
       await expect(card(page, 'a')).toHaveCount(0);
-      await page.locator('#canvasZoomOut').tap(); await page.locator('#canvasZoomOut').tap();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').tap();
       await toggle.tap();
       await expect(card(page, 'a')).toBeVisible();
       expect(await saved(page)).toEqual(grouped);
@@ -3665,7 +3719,7 @@ test.describe('discussion canvas', () => {
       await canvas(page); await page.locator('#canvasExpand').tap();
       const toggle = page.locator('.canvas-group-toggle');
       await toggle.tap();
-      await page.locator('#canvasZoomOut').tap(); await page.locator('#canvasZoomOut').tap();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').tap();
       const grouped = await saved(page), client = await context.newCDPSession(page);
       for (const cancel of [true, false]) {
         const name = page.locator('.canvas-group-name');
@@ -3723,8 +3777,7 @@ test.describe('discussion canvas', () => {
     await expect(card(page, 'c').getByRole('checkbox')).not.toBeChecked();
     await card(page, 'c').press('Shift+Space');
     expect(await saved(page)).toEqual(before);
-    await page.locator('#canvasZoomOut').click();
-    await page.locator('#canvasZoomOut').click();
+    for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
     const box = await card(page, 'a').locator('h3').boundingBox();
     await page.mouse.move(box.x + 10, box.y + 5);
     await page.mouse.down();
@@ -3760,8 +3813,7 @@ test.describe('discussion canvas', () => {
     await connect(page);
     await canvas(page);
     await page.locator('#topicSearch').fill('Topic a');
-    await page.locator('#canvasZoomOut').click();
-    await page.locator('#canvasZoomOut').click();
+    for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
     await page.locator('#canvasExpand').click();
     const before = await saved(page), resize = page.locator('[data-canvas-move="resize"]');
     for (const cancel of [true, false]) {
@@ -3841,7 +3893,7 @@ test.describe('discussion canvas', () => {
       }
       await page.locator('#topicSearch').fill('Pick');
       if (expanded) {
-        await page.locator('#canvasZoomOut').click(); await page.locator('#canvasZoomOut').click();
+        for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
         await page.locator('#canvasExpand').click();
       }
       await page.getByRole('button', { name: 'Group selected', exact: true }).click();
@@ -3968,7 +4020,7 @@ test.describe('discussion canvas', () => {
       const { remote, errors } = await boot(page, [], { github: true, state, remote: { state } });
       await connect(page); await canvas(page);
       await page.locator('#topicSearch').fill('Topic a');
-      await page.locator('#canvasZoomOut').click(); await page.locator('#canvasZoomOut').click();
+      for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
       if (expanded) await page.locator('#canvasExpand').click();
       const frame = page.locator('.canvas-group[data-group="g"]');
       await frame.locator('.canvas-group-toggle').click();
@@ -4153,8 +4205,7 @@ test.describe('discussion canvas', () => {
         await canvas(page);
         await expect(page.locator('.canvas-card')).toHaveCount(3);
         if (width < 600) {
-          await page.locator('#canvasZoomOut').click();
-          await page.locator('#canvasZoomOut').click();
+          for (let i = 0; i < 10; i++) await page.locator('#canvasZoomOut').click();
         }
         await card(page, 'a').focus();
         const metrics = await page.evaluate(() => ({

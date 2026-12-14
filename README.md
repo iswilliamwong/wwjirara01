@@ -354,7 +354,9 @@ hidden, without deleting it. Connectors choose endpoint sides automatically
 using simple right-angle routes; the dragged edge is not pinned. There is no
 obstacle avoidance, so overlapping cards or other frames may obscure a route.
 
-Use **− / +** to zoom from 25% to 200%; the percentage button resets to 100%.
+Use **− / +** to zoom in 5-percentage-point steps from 25% to 200%;
+the percentage button resets to 100%. After wheel zoom, the buttons add or
+subtract 5 percentage points from the current value without snapping to a multiple of 5.
 Ctrl/Cmd+wheel zooms around the pointer. Zoom is browser-only and never changes
 shared coordinates or triggers an upload. Dragging and arrows use the same
 world coordinates at every zoom level.

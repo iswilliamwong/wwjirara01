@@ -1178,9 +1178,9 @@
     <div class="canvas-toolbar" role="group" aria-label="Canvas controls">
       <button class="btn" id="canvasAutoLayout" title="Arrange visible cards in aligned rows">Auto-layout</button>
       <button class="btn" id="removeCanvasArrow" hidden disabled aria-label="Remove selected arrow" title="Remove selected arrow"></button>
-      <button class="btn" id="canvasZoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+      <button class="btn" id="canvasZoomOut" aria-label="Zoom out by 5%" title="Zoom out by 5%">−</button>
       <button class="btn" id="canvasZoomReset" aria-label="Reset zoom to 100%" title="Reset zoom to 100%">100%</button>
-      <button class="btn" id="canvasZoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+      <button class="btn" id="canvasZoomIn" aria-label="Zoom in by 5%" title="Zoom in by 5%">+</button>
       <button class="btn" id="canvasExpand" aria-label="Expand canvas" title="Expand canvas" aria-pressed="false"></button>
       <details id="canvasShortcuts">
         <summary class="btn" aria-label="Canvas shortcuts" title="Canvas shortcuts"></summary>
@@ -3669,8 +3669,8 @@
     saveViewState();
     announceCanvas('Zoom ' + Math.round(canvasZoom * 100) + ' percent.');
   }
-  document.getElementById('canvasZoomIn').addEventListener('click', () => setCanvasZoom(canvasZoom + 0.25));
-  document.getElementById('canvasZoomOut').addEventListener('click', () => setCanvasZoom(canvasZoom - 0.25));
+  document.getElementById('canvasZoomIn').addEventListener('click', () => setCanvasZoom(canvasZoom + 0.05));
+  document.getElementById('canvasZoomOut').addEventListener('click', () => setCanvasZoom(canvasZoom - 0.05));
   document.getElementById('canvasZoomReset').addEventListener('click', () => setCanvasZoom(1));
   document.getElementById('canvasViewport').addEventListener('wheel', event => {
     if (!event.ctrlKey && !event.metaKey) return;
