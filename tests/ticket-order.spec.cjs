@@ -1881,7 +1881,7 @@ test('keyboard reorder preserves hidden slots, other projects and browser recove
   expect(await ids(page)).toEqual(['OTHER-4', 'TEST-3', 'TEST-1']);
   await expect(move(page, 'TEST-3', 'drag')).toBeFocused();
   const state = await saved(page);
-  expect(state.version).toBe(6);
+  expect(state.version).toBe(7);
   expect(state.tickets.map(t => [t.num, t.manualOrder])).toEqual([['1', 2], ['2', 1], ['3', 0], ['4', undefined]]);
   expect(state.tickets.every(t => t.lastReview === '')).toBe(true);
   await page.reload();
@@ -2002,7 +2002,7 @@ test('JSON order round-trips and malformed order is rejected without partial imp
   await page.locator('#exportJsonBtn').click();
   const download = await downloadPromise;
   const data = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
-  expect(data.version).toBe(8);
+  expect(data.version).toBe(9);
   expect(data.tickets.map(t => t.manualOrder)).toEqual([1, 0]);
   for (const invalid of [-1, 1.5, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
     await importTickets(page, { tickets: [ticket(3), ticket(4, { manualOrder: invalid })] });
@@ -2027,7 +2027,7 @@ test('GitHub sync sends shared order and another device loads it', async ({ page
   await expect.poll(() => remote.writes.length).toBe(1);
   await expect(page.locator('#githubSyncState')).toHaveText('Synced');
   expect(remote.writes[0].sha).toBe('fixture-sha');
-  expect(remote.state.version).toBe(6);
+  expect(remote.state.version).toBe(7);
   expect(remote.state.tickets.map(t => t.manualOrder)).toEqual([0, 2, 1]);
   const secondDevice = await browser.newContext();
   try {
@@ -2085,7 +2085,7 @@ test('reset from GitHub retains shared order in recovery', async ({ page }) => {
   await page.locator('#resetBrowserData').click();
   await expect(page.locator('#githubSyncState')).toHaveText('Synced');
   expect(await ids(page)).toEqual(['TEST-2', 'TEST-1']);
-  expect((await saved(page)).version).toBe(6);
+  expect((await saved(page)).version).toBe(7);
   await page.reload();
   expect(await ids(page)).toEqual(['TEST-2', 'TEST-1']);
   expect(remote.writes).toHaveLength(0);
@@ -2976,9 +2976,9 @@ test.describe('discussion canvas', () => {
     await expect(page.locator('#githubSyncState')).toHaveText('Synced');
     expect(remote.writes).toHaveLength(1);
     const shared = structuredClone(remote.state);
-    expect(shared.version).toBe(6);
+    expect(shared.version).toBe(7);
     const backup = await exportBackup(page);
-    expect(backup.version).toBe(8);
+    expect(backup.version).toBe(9);
     const context = await browser.newContext();
     try {
       const second = await context.newPage();
@@ -3013,7 +3013,7 @@ test.describe('discussion canvas', () => {
     await page.locator('#exportConflictBackup').click();
     const recovery = JSON.parse(fs.readFileSync(await (await download).path(), 'utf8'));
     expect(recovery.discussionCanvas).toEqual(local);
-    expect(recovery.version).toBe(8);
+    expect(recovery.version).toBe(9);
     expect(errors).toEqual([]);
   });
 
@@ -4252,6 +4252,257 @@ test.describe('discussion canvas', () => {
   }
 });
 
+test.describe('Heptabase card reference', () => {
+  const reference = 'Roadmap card / HB-42 <img src=x onerror=alert(1)> & notes';
+  const input = (page, id = 'a') => topicRow(page, id).locator('[data-topic-field="heptabaseCard"]');
+  async function exportBackup(page) {
+    await page.locator('#managementTools').evaluate(element => { element.open = true; });
+    const download = page.waitForEvent('download');
+    await page.locator('#exportJsonBtn').click();
+    return JSON.parse(fs.readFileSync(await (await download).path(), 'utf8'));
+  }
+  async function editDialog(page, id = 'a') {
+    await topicRow(page, id).locator('.topic-actions > summary').click();
+    await topicRow(page, id).getByRole('button', { name: 'Edit', exact: true }).click();
+  }
+
+  test('free text, empty and legacy references edit/reload without changing dates, filters, sort or drafts', async ({ page }) => {
+    const topics = [topic('a', { priority: 'P1', lastReview: '2026-01-15' }),
+      topic('b', { heptabaseCard: '' }), topic('c', { heptabaseCard: 'HB-7' })];
+    const { errors } = await boot(page, [], { state: { discussionTopics: topics } });
+    await page.locator('#topicsTab').click();
+    await expect(input(page)).toHaveValue('');
+    await expect(input(page, 'b')).toHaveValue('');
+    await page.locator('#topicPriorityFilter').selectOption('P1');
+    await page.locator('[data-topic-sort="title"]').click();
+    await topicRow(page, 'a').locator('[data-topic-field="title"]').fill('');
+    await input(page).fill(reference);
+    await input(page).blur();
+    let state = await saved(page);
+    expect(state.discussionTopics).toEqual([{ ...topics[0], heptabaseCard: reference }, ...topics.slice(1)]);
+    expect(state.topicDrafts).toEqual([{ topicId: 'a', field: 'title', value: '' }]);
+    expect(await topicIds(page)).toEqual(['a']);
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)).topicSort?.field, viewKey)).toBe('title');
+    await page.reload();
+    await page.locator('#topicsTab').click();
+    await expect(input(page)).toHaveValue(reference);
+    await expect(page.locator('[data-topic-sort="title"]').locator('..')).toHaveAttribute('aria-sort', 'ascending');
+    await expect(topicRow(page, 'a').locator('[data-topic-field="title"]')).toHaveAttribute('aria-invalid', 'true');
+    await input(page).fill('');
+    expect((await saved(page)).discussionTopics[0].heptabaseCard).toBe('');
+    await expect(page.locator('#topicsBody img')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('new/edit and Canvas editor preserve reference; conversion and JSON round-trip retain nested history', async ({ page, browser }) => {
+    await boot(page, [], { state: { discussionTopics: [topic('a', { heptabaseCard: reference })] } });
+    await page.locator('#topicsTab').click();
+    await page.locator('#addTopic').click();
+    await page.locator('#topicTitle').fill('New topic');
+    await page.locator('#topicHeptabaseCard').fill('A card name, not a URL');
+    await page.locator('#saveTopic').click();
+    await editDialog(page);
+    await expect(page.locator('#topicHeptabaseCard')).toHaveValue(reference);
+    await page.locator('#topicTitle').fill('Edited title');
+    await page.locator('#saveTopic').click();
+    await page.locator('#topicCanvasView').click();
+    await page.locator('.canvas-card[data-topic="a"] h3').dblclick();
+    await expect(page.locator('#topicHeptabaseCard')).toHaveValue(reference);
+    await page.locator('#topicHeptabaseCard').fill(reference + ' revised');
+    await page.locator('#saveTopic').click();
+    await page.locator('#topicListView').click();
+    await topicRow(page, 'a').locator('.topic-actions > summary').click();
+    await topicRow(page, 'a').getByRole('button', { name: 'Convert to Jira', exact: true }).click();
+    await page.locator('#convertId').fill('TEST-8');
+    await page.locator('#confirmConvert').click();
+    const backup = await exportBackup(page);
+    expect(backup.tickets[0].discussionTopic.heptabaseCard).toBe(reference + ' revised');
+    expect(backup.discussionTopics[0].heptabaseCard).toBe('A card name, not a URL');
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      await boot(fresh, []);
+      await importTickets(fresh, backup);
+      await fresh.reload();
+      expect((await saved(fresh)).tickets).toEqual(backup.tickets);
+      expect((await saved(fresh)).discussionTopics).toEqual(backup.discussionTopics);
+      await importTickets(fresh, { version: 6, tickets: [ticket(8, { discussionTopic: topic('a') })] });
+      await expect(fresh.locator('#toast')).toContainText('Converted topic Heptabase card conflicts');
+      expect((await saved(fresh)).tickets).toEqual(backup.tickets);
+    } finally { await context.close(); }
+  });
+
+  test('GitHub upload/download and conflict recovery retain live and converted references', async ({ page, browser }) => {
+    const time = new Date('2026-06-01T12:00:00Z');
+    await page.clock.install({ time }); await page.clock.pauseAt(time);
+    const state = snapshot([ticket(1, { discussionTopic: topic('converted', { heptabaseCard: 'Archived card' }) })],
+      { discussionTopics: [topic('a')] });
+    const { remote } = await boot(page, state.tickets, { github: true, state, remote: { state: structuredClone(state) } });
+    await connect(page);
+    await page.locator('#topicsTab').click();
+    await input(page).fill(reference);
+    await page.clock.runFor(45000);
+    await expect(page.locator('#githubSyncState')).toHaveText('Synced');
+    expect(remote.state.discussionTopics[0].heptabaseCard).toBe(reference);
+    expect(remote.state.tickets[0].discussionTopic.heptabaseCard).toBe('Archived card');
+    expect(remote.state.version).toBe(7);
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      await boot(fresh, [], { github: true, remote: { state: structuredClone(remote.state) } });
+      await connect(fresh);
+      await fresh.reload();
+      await fresh.locator('#topicsTab').click();
+      await expect(input(fresh)).toHaveValue(reference);
+      expect((await saved(fresh)).tickets[0].discussionTopic.heptabaseCard).toBe('Archived card');
+    } finally { await context.close(); }
+    await input(page).fill('Local card');
+    remote.state.discussionTopics[0].heptabaseCard = 'Remote card';
+    remote.sha = 'conflicting-card';
+    await page.locator('#syncGithub').click();
+    await expect(page.locator('#githubSyncState')).toHaveText('Conflict');
+    expect(remote.writes).toHaveLength(1);
+    await page.locator('#loadGithubUpdates').click();
+    await expect(input(page)).toHaveValue('Remote card');
+    await githubOptions(page);
+    const download = page.waitForEvent('download');
+    await page.locator('#exportConflictBackup').click();
+    const backup = JSON.parse(fs.readFileSync(await (await download).path(), 'utf8'));
+    expect(backup.discussionTopics[0].heptabaseCard).toBe('Local card');
+    expect(backup.tickets[0].discussionTopic.heptabaseCard).toBe('Archived card');
+    expect(backup.version).toBe(9);
+  });
+
+  test('reference drafts recover/import and block sync until resolved using inline editor', async ({ page, browser }) => {
+    const state = snapshot([], { discussionTopics: [topic('a', { heptabaseCard: 'Saved card' })],
+      topicDrafts: [{ topicId: 'a', field: 'heptabaseCard', value: reference }] });
+    await boot(page, [], { state });
+    await page.locator('#topicsTab').click();
+    await expect(input(page)).toHaveValue(reference);
+    await expect(input(page)).toHaveAttribute('aria-invalid', 'true');
+    const backup = await exportBackup(page);
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      await boot(fresh, [], { github: true, remote: { state: snapshot([], { discussionTopics: state.discussionTopics }) } });
+      await importTickets(fresh, backup);
+      await fresh.reload();
+      await fresh.locator('#topicsTab').click();
+      await expect(input(fresh)).toHaveValue(reference);
+      await fresh.locator('#managementTools').evaluate(element => { element.open = true; });
+      await fresh.locator('#githubPanel').evaluate(element => { element.open = true; });
+      await fresh.locator('#githubToken').fill('fixture-token-not-real');
+      await fresh.locator('#connectGithub').click();
+      await expect(fresh.locator('#githubStatusMessage')).toContainText('Fix invalid discussion fields');
+      await expect(fresh.locator('#syncGithub')).toBeDisabled();
+      await input(fresh).fill('Resolved card');
+      expect((await saved(fresh)).topicDrafts).toEqual([]);
+      expect((await saved(fresh)).discussionTopics[0].heptabaseCard).toBe('Resolved card');
+    } finally { await context.close(); }
+  });
+
+  test('malformed live/history values and future versions fail atomically; old backups cannot overwrite live references', async ({ page }) => {
+    const topics = [topic('a', { heptabaseCard: reference })];
+    const { remote } = await boot(page, [], { github: true, state: { discussionTopics: topics },
+      remote: { state: snapshot([], { discussionTopics: topics }) } });
+    await connect(page);
+    const before = await saved(page);
+    for (const value of [null, 42, true, {}, []]) {
+      for (const data of [
+        { tickets: [], discussionTopics: [topic('b', { heptabaseCard: value })] },
+        { tickets: [ticket(2, { discussionTopic: topic('c', { heptabaseCard: value }) })] },
+      ]) {
+        await importTickets(page, data);
+        await expect(page.locator('#toast')).toContainText('Invalid Heptabase card');
+        expect(await saved(page)).toEqual(before);
+        await page.locator('#cancelImport').click();
+      }
+    }
+    await importTickets(page, { tickets: [], discussionTopics: [topic('a')] });
+    await expect(page.locator('#toast')).toContainText('already exists with different content');
+    expect(await saved(page)).toEqual(before);
+    await page.locator('#cancelImport').click();
+    await importTickets(page, { version: 10, tickets: [] });
+    await expect(page.locator('#toast')).toContainText('Unsupported JSON backup version');
+    await page.locator('#cancelImport').click();
+    remote.state.discussionTopics[0].heptabaseCard = null;
+    remote.sha = 'malformed-reference';
+    await checkGithub(page);
+    await expect(page.locator('#githubStatusMessage')).toContainText('Invalid Heptabase card');
+    expect(await saved(page)).toEqual(before);
+    expect(remote.writes).toHaveLength(0);
+  });
+
+  test('preceding tracker rejects new snapshot and backup without overwriting recovery or remote data', async ({ page, browser }) => {
+    const previousHtml = require('node:child_process').execFileSync('git', ['show', 'fab8df5:index.html'], { encoding: 'utf8' });
+    await boot(page, [], { state: { discussionTopics: [topic('a', { heptabaseCard: reference })] } });
+    await page.locator('#topicsTab').click();
+    await input(page).fill(reference + ' saved');
+    const state = await saved(page), backup = await exportBackup(page);
+    const old = await page.context().newPage();
+    try {
+      const { remote } = await boot(old, [], { html: previousHtml, github: true, remote: { state } });
+      await expect(old.locator('#htmlSaveStatus')).toContainText('Browser recovery data could not be read');
+      expect(await saved(old)).toEqual(state);
+      await importTickets(old, backup);
+      await expect(old.locator('#toast')).toContainText('Unsupported JSON backup version');
+      await old.locator('#cancelImport').click();
+      await old.locator('#managementTools').evaluate(element => { element.open = true; });
+      await old.locator('#githubPanel').evaluate(element => { element.open = true; });
+      await old.locator('#githubToken').fill('fixture-token-not-real');
+      await old.locator('#connectGithub').click();
+      await expect(old.locator('#githubStatusMessage')).toContainText('browser recovery data could not be validated');
+      expect(remote.writes).toHaveLength(0);
+      expect(await saved(old)).toEqual(state);
+    } finally { await old.close(); }
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      const { remote } = await boot(fresh, [], { html: previousHtml, github: true, remote: { state } });
+      await fresh.locator('#managementTools').evaluate(element => { element.open = true; });
+      await fresh.locator('#githubPanel').evaluate(element => { element.open = true; });
+      await fresh.locator('#githubToken').fill('fixture-token-not-real');
+      await fresh.locator('#connectGithub').click();
+      await expect(fresh.locator('#githubStatusMessage')).toContainText('Invalid saved tracker state');
+      expect(remote.writes).toHaveLength(0);
+      expect(remote.state).toEqual(state);
+    } finally { await context.close(); }
+  });
+
+  for (const width of [1400, 390, 320]) {
+    test('desktop/mobile free-text rendering at ' + width + 'px', async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 1000 });
+      const { errors } = await boot(page, [], { state: { discussionTopics: [
+        topic('a', { title: 'Release planning', priority: 'P1', heptabaseCard: 'Release roadmap / HB-42' }),
+        topic('b', { title: 'Research notes', heptabaseCard: 'LongCardName'.repeat(80) }),
+      ] } });
+      const baselineWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+      await page.locator('#topicsTab').click();
+      if (width <= 700) {
+        await expect(input(page)).toBeHidden();
+        await topicRow(page, 'a').locator('.mobile-card-toggle').click();
+        await topicRow(page, 'b').locator('.mobile-card-toggle').click();
+      } else await expect(page.locator('#topicsTable th').filter({ hasText: 'Heptabase card' })).toHaveCount(1);
+      await expect(input(page)).toBeVisible();
+      await input(page).fill('Release roadmap / HB-99');
+      await input(page).focus();
+      const box = await input(page).boundingBox();
+      expect(box.width).toBeGreaterThan(70);
+      if (width <= 700) {
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(baselineWidth);
+        const cardBox = await topicRow(page, 'a').boundingBox();
+        expect(cardBox.x + cardBox.width).toBeLessThanOrEqual(width);
+      }
+      await page.screenshot({ path: testInfo.outputPath('heptabase-' + width + '.png'), fullPage: true });
+      await editDialog(page);
+      await expect(page.locator('#topicHeptabaseCard')).toHaveValue('Release roadmap / HB-99');
+      await page.screenshot({ path: testInfo.outputPath('heptabase-editor-' + width + '.png'), fullPage: true });
+      expect(errors).toEqual([]);
+    });
+  }
+});
+
 test.describe('discussion topic color', () => {
   const colors = ['blue', 'purple', 'teal', 'green', 'orange', 'pink', 'slate', 'yellow', 'red', 'cyan', 'lime', 'magenta'];
   const names = ['Blue', 'Purple', 'Teal', 'Green', 'Orange', 'Pink', 'Slate', 'Yellow', 'Red', 'Cyan', 'Lime', 'Magenta'];
@@ -4329,8 +4580,8 @@ test.describe('discussion topic color', () => {
       await expect(longTitle).toHaveAttribute('aria-expanded', 'true');
     }
     const backup = await exportBackup(page);
-    expect(backup.version).toBe(8);
-    expect((await saved(page)).version).toBe(6);
+    expect(backup.version).toBe(9);
+    expect((await saved(page)).version).toBe(7);
     expect(backup.discussionTopics).toEqual(topics.slice(1));
     expect(backup.tickets[0].discussionTopic).toEqual({ ...topics[0], title: 'Edited title' });
     expect(backup.tickets[0]).not.toHaveProperty('color');
@@ -4690,7 +4941,7 @@ test.describe('discussion topic Project removal', () => {
     await page.locator('#topicsTab').click();
     await expect(page.locator('#topicPriorityFilter')).toHaveValue('P1');
     await expect(page.locator('#topicsView, #topicModal').getByLabel(/Jira Project/)).toHaveCount(0);
-    await expect(page.locator('#topicsTable th')).toHaveText(['Topic', 'Priority', 'Status', 'Action owner', 'Last review', 'EDD', 'Remarks', 'Actions']);
+    await expect(page.locator('#topicsTable th')).toHaveText(['Topic', 'Priority', 'Status', 'Action owner', 'Last review', 'EDD', 'Remarks', 'Heptabase card', 'Actions']);
     expect(await topicIds(page)).toEqual(['a', 'c']);
     await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)).topicFilters, viewKey))
       .toEqual({ search: '', status: '', priority: 'P1', owner: '' });
@@ -4936,7 +5187,7 @@ test.describe('discussion topic order', () => {
     await expect.poll(() => remote.writes.length).toBe(1);
     await expect(page.locator('#githubSyncState')).toHaveText('Synced');
     expect(remote.writes[0].sha).toBe('fixture-sha');
-    expect(remote.state.version).toBe(6);
+    expect(remote.state.version).toBe(7);
     expect(remote.state.discussionTopics).toEqual([topics[0], topics[2], topics[1]]);
     const secondDevice = await browser.newContext();
     try {
@@ -5040,10 +5291,10 @@ test.describe('bounded long text', () => {
   }
 
   for (const width of [1400, 390]) {
-    test(`four fields expand, edit, reorder and persist without growing the page at ${width}px`, async ({ page }, testInfo) => {
+    test(`five fields expand, edit, reorder and persist without growing the page at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 844 });
       const tickets = [ticket(1, { desc: longText, remarks: longText }), ticket(2)];
-      const topics = [topic('a', { title: longText, remarks: longText }), topic('b')];
+      const topics = [topic('a', { title: longText, remarks: longText, heptabaseCard: longText }), topic('b')];
       const { remote, errors } = await boot(page, tickets, {
         github: true, state: { discussionTopics: topics },
         remote: { state: snapshot(tickets, { discussionTopics: topics }) },
@@ -5056,7 +5307,7 @@ test.describe('bounded long text', () => {
         const shortRow = discussion ? topicRow(page, 'b') : row(page, 'TEST-2');
         if (width === 390) await targetRow.locator('.mobile-card-toggle').click();
         await expect(shortRow.locator('.long-text-toggle:visible')).toHaveCount(0);
-        for (const field of [discussion ? 'title' : 'desc', 'remarks']) {
+        for (const field of discussion ? ['title', 'remarks', 'heptabaseCard'] : ['desc', 'remarks']) {
           const control = targetRow.locator(`[data-${discussion ? 'topic-field' : 'field'}="${field}"]`);
           const toggle = control.locator('..').getByRole('button');
           await expect(control).toHaveValue(longText);
@@ -5083,7 +5334,7 @@ test.describe('bounded long text', () => {
         }
         await (discussion ? topicMove(page, 'a', 'down') : move(page, 'TEST-1', 'down')).click();
         expect(await (discussion ? topicIds(page) : ids(page))).toEqual(discussion ? ['b', 'a'] : ['TEST-2', 'TEST-1']);
-        await expect(targetRow.locator('.long-text-toggle[aria-expanded="true"]')).toHaveCount(2);
+        await expect(targetRow.locator('.long-text-toggle[aria-expanded="true"]')).toHaveCount(discussion ? 3 : 2);
         if (discussion) {
           await expect(page.locator('#toast')).toHaveText('Topic moved to position 2 of 2 visible topics.');
           expect((await page.locator('#toast').boundingBox()).height).toBeLessThan(100);
@@ -5099,6 +5350,7 @@ test.describe('bounded long text', () => {
       });
       expect(state.discussionTopics.find(item => item.id === 'a')).toMatchObject({
         title: longText + '\nSaved tail for title', remarks: longText + '\nSaved tail for remarks',
+        heptabaseCard: longText + '\nSaved tail for heptabaseCard',
       });
       await page.locator('#managementTools').evaluate(element => { element.open = true; });
       await page.locator('#syncGithub').click();
@@ -5110,8 +5362,8 @@ test.describe('bounded long text', () => {
         await page.locator(discussion ? '#topicsTab' : '#ticketsTab').click();
         const targetRow = discussion ? topicRow(page, 'a') : row(page, 'TEST-1');
         if (width === 390) await targetRow.locator('.mobile-card-toggle').click();
-        await expect(targetRow.locator('.long-text-toggle[aria-expanded="false"]')).toHaveCount(2);
-        for (const field of [discussion ? 'title' : 'desc', 'remarks']) {
+        await expect(targetRow.locator('.long-text-toggle[aria-expanded="false"]')).toHaveCount(discussion ? 3 : 2);
+        for (const field of discussion ? ['title', 'remarks', 'heptabaseCard'] : ['desc', 'remarks']) {
           const control = targetRow.locator(`[data-${discussion ? 'topic-field' : 'field'}="${field}"]`);
           await expect(control).toHaveValue(longText + '\nSaved tail for ' + field);
           await checkHeight(control);
@@ -5386,10 +5638,10 @@ test.describe('touch', () => {
     await expect(row(page, 'TEST-1').locator('.mobile-card-toggle')).toHaveAttribute('aria-expanded', 'false');
   });
 
-  test('long-text disclosure controls are touch-sized and toggle all four fields', async ({ page }) => {
+  test('long-text disclosure controls are touch-sized and toggle all five fields', async ({ page }) => {
     const text = 'Editable long text\n'.repeat(100);
     await boot(page, [ticket(1, { desc: text, remarks: text })], {
-      state: { discussionTopics: [topic('a', { title: text, remarks: text })] },
+      state: { discussionTopics: [topic('a', { title: text, remarks: text, heptabaseCard: text })] },
     });
     for (const discussion of [false, true]) {
       await page.locator(discussion ? '#topicsTab' : '#ticketsTab').tap();

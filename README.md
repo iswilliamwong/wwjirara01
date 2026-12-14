@@ -120,8 +120,8 @@ stops writes; loading GitHub updates keeps the local config in the downloadable
 recovery copy.
 
 Shared config was introduced in snapshot version 5 and JSON backup version 7.
-The current tracker writes **snapshot version 6** and **JSON backup version 8**
-to protect the additional shared canvas data.
+The current tracker writes **snapshot version 7** and **JSON backup version 9**
+to protect shared canvas data and Heptabase card references.
 Refresh old tabs and offline HTML copies before using the feature. Older
 trackers reject the new snapshots; do not import new backups into old trackers,
 whose JSON importers may not understand config.
@@ -165,6 +165,35 @@ ID from its Actions menu; its title, priority, owner, dates and remarks carry
 over, and the original topic details remain attached to the ticket. Duplicate
 ticket IDs are rejected. The resulting ticket's Jira Project comes from its ID.
 Filters keep their membership during edits until changed or re-applied.
+
+**Heptabase card** is an optional free-text reference in Discussion List and the
+Add/Edit topic dialog (also opened from Canvas). Enter a card name, ID, or any
+other text; a URL is not required. It uses the same inline editor and long-text
+expansion as Remarks. The column is not sortable and does not change filters,
+manual order, Canvas layout, or Last review. No Heptabase access is performed,
+and references are treated as text, never HTML.
+
+References persist as optional `heptabaseCard` strings through reload, GitHub
+sync, browser drafts/recovery, JSON backup/import and the original topic history
+attached to converted tickets. Missing legacy values remain missing and display
+blank; empty strings are valid. Non-text values (including null) are rejected
+before importing or applying remote data. Existing import-conflict and sync
+protection still applies.
+An imported converted topic cannot replace a different existing non-empty
+Heptabase reference (including with a missing value from an old backup); that
+conflict rejects the entire import without changing records.
+
+Refresh **all old tabs and offline HTML copies before sharing new data**.
+Earlier discussion-enabled topic normalizers and edit dialogs preserve unknown
+fields, including converted history. However, pre-discussion ticket importers
+do not preserve nested topic history, and old clients cannot display/edit
+references or read their drafts. Pre-Project-removal clients also reject topics
+without the retired Project field. Snapshot 7 and backup 9 make the preceding
+clients reject new data rather than rewrite it
+without the reference. Do not lower version numbers. Very old pre-config JSON
+importers may ignore backup versions: never import new backups into those clients.
+Older snapshots 1-6 and backups 1-8 remain readable in this tracker; no manual
+data migration is needed. Historical backups and GitHub revisions are not rewritten.
 
 Drag a topic's grip above or below any other visible topic. The up/down buttons
 also work on touch screens; focus the grip and use Arrow Up / Arrow Down with a
@@ -384,7 +413,7 @@ Positions, named frames, membership and directed arrows are in the shared
 protection, browser recovery and JSON backup/import flow as topics. This is
 shared snapshot sync, not real-time collaborative editing.
 
-Snapshot **6** and backup **8** require a valid canvas object. Missing or
+Snapshots **6-7** and backups **8-9** require a valid canvas object. Missing or
 malformed new-format data, non-integer/out-of-bounds coordinates, duplicate
 IDs/edges, invalid membership and dangling references are rejected atomically;
 they do not silently reset positions. Earlier snapshots 1–5 and backups 1–7
@@ -394,7 +423,7 @@ with the same identity without modifying local data. Restore a conflicting
 backup in an empty tracker or resolve the conflict explicitly first.
 
 **Update every tab and offline HTML copy before using shared canvas data.**
-The preceding tracker rejects snapshot 6 and backup 8, preventing it from
+The pre-canvas tracker rejects snapshot 6 and backup 8, preventing it from
 silently dropping the top-level canvas. Do not lower version numbers to work
 around that protection. Older pre-config importers may not check new backup
 versions: never import these backups into them.

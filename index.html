@@ -703,6 +703,7 @@
   }
   .topic-title .long-text[data-topic-color] textarea { color: var(--text-primary); }
   #topicsTable [data-topic-field="remarks"] { min-width: 160px; }
+  #topicsTable [data-topic-field="heptabaseCard"] { min-width: 140px; }
   #topicsTable [data-topic-field="lastReview"] { width: 110px; }
   #topicsTable [data-topic-field="edd"], #ticketsView .date-input { width: 135px; }
   .topic-actions summary { cursor: pointer; color: var(--view-accent); font-size: 13px; white-space: nowrap; }
@@ -963,6 +964,7 @@
     }
     tr:not(.prefix-header) td[data-label="Topic"],
     tr:not(.prefix-header) td[data-label="Description"],
+    tr:not(.prefix-header) td[data-label="Heptabase card"],
     tr:not(.prefix-header) td[data-label="Remarks"] { align-items: flex-start; }
     tr:not(.prefix-header) td.ticket-id { font-size: 15px; font-weight: 600; }
     tr:not(.prefix-header) td.ticket-id::before { content: none; }
@@ -1227,6 +1229,7 @@
         <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="lastReview">Last review</button></th>
         <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="edd">EDD</button></th>
         <th aria-sort="none"><button class="topic-sort-heading" data-topic-sort="remarks">Remarks</button></th>
+        <th>Heptabase card</th>
         <th>Actions</th>
       </tr></thead>
       <tbody id="topicsBody"></tbody>
@@ -1280,6 +1283,7 @@
       <div class="form-group"><label for="topicEdd">EDD (optional)</label><input id="topicEdd" type="date"></div>
     </div>
     <div class="form-group"><label for="topicRemarks">Remarks</label><textarea id="topicRemarks" rows="3"></textarea></div>
+    <div class="form-group"><label for="topicHeptabaseCard">Heptabase card</label><textarea id="topicHeptabaseCard" rows="2"></textarea></div>
     <div class="modal-actions"><button class="btn" id="cancelTopic">Cancel</button><button class="btn btn-primary" id="saveTopic">Save topic</button></div>
   </div>
 </div>
@@ -1579,6 +1583,9 @@
           (typeof topic.color !== 'string' || !Object.prototype.hasOwnProperty.call(TOPIC_COLORS, topic.color))) {
         throw new Error('Invalid topic color: choose Blue, Purple, Teal, Green, Orange, Pink, or remove the color field');
       }
+      if (Object.hasOwn(topic, 'heptabaseCard') && typeof topic.heptabaseCard !== 'string') {
+        throw new Error('Invalid Heptabase card: use text or leave blank');
+      }
       ids.add(topic.id);
       const normalized = { ...topic, priority: topic.priority || '' };
       delete normalized.project;
@@ -1597,7 +1604,7 @@
     return data.filter(draft => draft?.field !== 'project').map(draft => {
       if (!draft || typeof draft !== 'object' ||
           !topics.some(topic => topic.id === draft.topicId) ||
-          !['title', 'lastReview', 'edd', 'remarks'].includes(draft.field) ||
+          !['title', 'lastReview', 'edd', 'remarks', 'heptabaseCard'].includes(draft.field) ||
           typeof draft.value !== 'string' || keys.has(draft.topicId + ':' + draft.field)) {
         throw new Error('Invalid discussion draft');
       }
@@ -1745,7 +1752,7 @@
   }
 
   function normalizeSnapshot(state) {
-    if (!state || ![1, 2, 3, 4, 5, 6].includes(state.version) || !Array.isArray(state.tickets) ||
+    if (!state || ![1, 2, 3, 4, 5, 6, 7].includes(state.version) || !Array.isArray(state.tickets) ||
         !state.tickets.every(t => t && typeof t.prefix === 'string' && typeof t.num === 'string' &&
           ['desc', 'priority', 'type', 'status', 'lastReview', 'remarks', 'edd', 'actionOwner'].every(field => t[field] === undefined || typeof t[field] === 'string') &&
           (t.foDashboard === undefined || typeof t.foDashboard === 'boolean') &&
@@ -1871,7 +1878,7 @@
 
   function snapshot() {
     return {
-      version: 6,
+      version: 7,
       savedAt: stateSavedAt,
       tickets: tickets,
       actionOwners,
@@ -2511,7 +2518,7 @@
     const lastSyncedAt = new Date().toISOString();
     const values = [
       [RECOVERY_KEY, JSON.stringify({
-        version: 6, savedAt: remote.state.savedAt, tickets: remote.tickets, config: remote.config,
+        version: 7, savedAt: remote.state.savedAt, tickets: remote.tickets, config: remote.config,
         actionOwners: remote.owners, discussionTopics: remote.topics, discussionCanvas: remote.canvas,
         topicDrafts: [], baseSavedAt: fileBaseSavedAt
       })],
@@ -2792,7 +2799,7 @@
       const keys = updateConflictBackupButton();
       if (!keys.length) throw new Error('No local recovery copy found.');
       const state = normalizeSnapshot(JSON.parse(localStorage.getItem(keys[keys.length - 1])));
-      const blob = new Blob([JSON.stringify({ ...state, version: 8,
+      const blob = new Blob([JSON.stringify({ ...state, version: 9,
         discussionCanvas: normalizeCanvas(state.discussionCanvas, state.discussionTopics || []) }, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -3232,7 +3239,8 @@
       row.dataset.topic = topic.id;
       const cells = [
         ['Topic', 'title'], ['Priority', 'priority'], ['Status', 'status'],
-        ['Action owner', 'actionOwner'], ['Last review', 'lastReview'], ['EDD', 'edd'], ['Remarks', 'remarks']
+        ['Action owner', 'actionOwner'], ['Last review', 'lastReview'], ['EDD', 'edd'], ['Remarks', 'remarks'],
+        ['Heptabase card', 'heptabaseCard']
       ];
       cells.forEach(([label, field]) => {
         const cell = document.createElement('td');
@@ -3248,9 +3256,10 @@
           control.dataset.field = 'actionOwner';
           populateActionOwnerOptions(control, topic.actionOwner);
         } else {
-          control = document.createElement(field === 'title' || field === 'remarks' ? 'textarea' : 'input');
+          const textField = ['title', 'remarks', 'heptabaseCard'].includes(field);
+          control = document.createElement(textField ? 'textarea' : 'input');
           const draft = topicDrafts.find(item => item.topicId === topic.id && item.field === field);
-          if (field === 'title' || field === 'remarks') {
+          if (textField) {
             control.className = 'remarks-input';
             control.rows = 2;
           } else {
@@ -3262,7 +3271,7 @@
             control.className = 'date-input';
             control.dataset.field = field;
           }
-          control.value = draft ? draft.value : topic[field];
+          control.value = draft ? draft.value : topic[field] || '';
           if (draft) control.setAttribute('aria-invalid', 'true');
         }
         control.dataset.topicField = field;
@@ -4714,6 +4723,7 @@
     document.getElementById('topicReview').value = topic ? topic.lastReview : localDateIso();
     document.getElementById('topicEdd').value = topic ? topic.edd : '';
     document.getElementById('topicRemarks').value = topic ? topic.remarks : '';
+    document.getElementById('topicHeptabaseCard').value = topic ? topic.heptabaseCard || '' : '';
     openModal('topicModal', 'topicTitle');
   }
 
@@ -4773,6 +4783,8 @@
       edd: document.getElementById('topicEdd').value,
       remarks: document.getElementById('topicRemarks').value
     };
+    const heptabaseCard = document.getElementById('topicHeptabaseCard').value;
+    if (heptabaseCard || (existing && Object.hasOwn(existing, 'heptabaseCard'))) topic.heptabaseCard = heptabaseCard;
     if (existing && topic.lastReview === existing.lastReview && (topic.status !== existing.status || topic.edd !== existing.edd || topic.priority !== existing.priority)) {
       topic.lastReview = localDateIso();
     }
@@ -5822,7 +5834,7 @@
   }
 
   function exportJSON() {
-    const data = { exportedAt: new Date().toISOString(), version: 8, tickets, actionOwners, discussionTopics, discussionCanvas, topicDrafts, config };
+    const data = { exportedAt: new Date().toISOString(), version: 9, tickets, actionOwners, discussionTopics, discussionCanvas, topicDrafts, config };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -5926,7 +5938,7 @@
     try {
       const data = JSON.parse(text);
       if (!data || !Array.isArray(data.tickets)) throw new Error('No tickets array found');
-      if (data.version !== undefined && (!Number.isInteger(data.version) || data.version < 1 || data.version > 8)) throw new Error('Unsupported JSON backup version');
+      if (data.version !== undefined && (!Number.isInteger(data.version) || data.version < 1 || data.version > 9)) throw new Error('Unsupported JSON backup version');
       const hasConfig = data.config !== undefined || data.version >= 7 || (data.version >= 5 && data.savedAt !== undefined);
       const nextConfig = hasConfig ? normalizeConfig(data.config) : config;
       if (data.actionOwners !== undefined && (!Array.isArray(data.actionOwners) || !data.actionOwners.every(owner => typeof owner === 'string'))) {
@@ -5940,8 +5952,15 @@
         }
       });
       const importedTopics = normalizeTopics(data.discussionTopics === undefined ? [] : data.discussionTopics, nextConfig);
+      for (const imported of importedTickets) {
+        const existing = tickets.find(ticket => ticketId(ticket) === ticketId(imported));
+        if (imported.discussionTopic && existing?.discussionTopic?.heptabaseCard &&
+            imported.discussionTopic.heptabaseCard !== existing.discussionTopic.heptabaseCard) {
+          throw new Error('Converted topic Heptabase card conflicts with existing data: ' + ticketId(imported));
+        }
+      }
       const importedCanvas = normalizeCanvas(data.discussionCanvas, importedTopics,
-        data.version === 8 || (data.version === 6 && data.savedAt !== undefined));
+        data.version >= 8 || (data.version >= 6 && data.savedAt !== undefined));
       const existingTopics = new Map(discussionTopics.map(topic => [topic.id, topic]));
       const convertedIds = new Set([...tickets, ...importedTickets]
         .filter(ticket => ticket.discussionTopic).map(ticket => ticket.discussionTopic.id));
