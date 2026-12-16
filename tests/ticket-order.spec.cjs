@@ -927,13 +927,13 @@ test.describe('FO dashboard quick filter', () => {
       await page.locator('#moreFilters').evaluate(element => { element.open = true; });
       await page.locator('#foDashboardFilter').selectOption(value);
       await page.locator('#resetFiltersBtn').click();
-      await expect.poll(() => filters(page)).toMatchObject({ foDashboardFilter: '', hideDone: false });
+      await expect.poll(() => filters(page)).toMatchObject({ foDashboardFilter: '', hideDone: true });
       for (const restore of [false, true]) {
         if (restore) await page.reload();
         await expect(page.locator('#foDashboardQuickFilter')).not.toBeChecked();
         await expect(page.locator('#foDashboardQuickFilter')).toHaveJSProperty('indeterminate', false);
         await expect(page.locator('#foDashboardFilter')).toHaveValue('');
-        expect(await ids(page)).toEqual(['TEST-1', 'TEST-2', 'TEST-3', 'TEST-4', 'TEST-5']);
+        expect(await ids(page)).toEqual(['TEST-1', 'TEST-2', 'TEST-3', 'TEST-4']);
       }
     }
   });
@@ -2091,6 +2091,44 @@ test('new and converted tickets append after manually ordered tickets', async ({
   await page.locator('#confirmConvert').click();
   await page.locator('#ticketsTab').click();
   expect(await ids(page)).toEqual(['TEST-2', 'TEST-1', 'TEST-3', 'TEST-4']);
+});
+
+test('reset restores and persists hide done across counts and filtered exports', async ({ page }) => {
+  const { errors } = await boot(page, [
+    ticket(1), ticket(2, { status: 'Completed' }),
+    ticket(3, { status: 'KIV' }), ticket(4, { status: 'Cancelled' }),
+  ]);
+  await page.locator('#hideDoneBtn').click();
+  expect(await ids(page)).toEqual(['TEST-1', 'TEST-2', 'TEST-3', 'TEST-4']);
+  await page.locator('#search').fill('TEST-2');
+  await page.locator('#resetFiltersBtn').click();
+  const button = page.locator('#hideDoneBtn');
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(button).toHaveText('Show done');
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(button).toHaveClass(/btn-primary/);
+    await expect(page.locator('#search')).toHaveValue('');
+    expect(await ids(page)).toEqual(['TEST-1']);
+    await expect(page.locator('#filteredCount')).toHaveText('1');
+    await expect(page.locator('#filteredTotalCount')).toHaveText('4');
+    expect((await page.evaluate(key => JSON.parse(localStorage.getItem(key)), viewKey)).filters.hideDone).toBe(true);
+    await page.evaluate(() => {
+      window.fixtureClipboard = '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async text => { window.fixtureClipboard = text; },
+      } });
+    });
+    await page.locator('#managementTools').evaluate(element => { element.open = true; });
+    await page.locator('#copyFilteredIdsBtn').click();
+    expect(await page.evaluate(() => window.fixtureClipboard)).toBe('TEST-1');
+    await page.locator('#exportFilteredBtn').click();
+    const markdown = await page.evaluate(() => window.fixtureClipboard);
+    expect(markdown).toContain('Filtered count:** 1 of 4 tickets');
+    expect(markdown).toContain('TEST-1');
+    for (const id of ['TEST-2', 'TEST-3', 'TEST-4']) expect(markdown).not.toContain(id);
+  }
+  expect(errors).toEqual([]);
 });
 
 test('markdown and copied filtered IDs match the shared display order', async ({ page }) => {

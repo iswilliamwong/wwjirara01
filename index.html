@@ -6251,14 +6251,14 @@
     withoutEdd = false;
     reviewColorFilter = '';
     updateWithoutEddButton();
-    hideDone = false;
+    hideDone = true;
     ['search', 'foDashboardFilter', 'eddMonthFilter', 'reviewColorFilter', 'lastUpdateFrom', 'lastUpdateTo'].forEach(id => {
       document.getElementById(id).value = '';
     });
     const hideDoneBtn = document.getElementById('hideDoneBtn');
-    hideDoneBtn.classList.remove('btn-primary');
-    hideDoneBtn.setAttribute('aria-pressed', 'false');
-    hideDoneBtn.textContent = 'Hide done';
+    hideDoneBtn.classList.add('btn-primary');
+    hideDoneBtn.setAttribute('aria-pressed', 'true');
+    hideDoneBtn.textContent = 'Show done';
     updateLastUpdateRange();
   });
 
