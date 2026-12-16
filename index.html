@@ -3263,7 +3263,7 @@
             control.className = 'remarks-input';
             control.rows = 2;
           } else {
-            control.type = field === 'edd' && !(draft && draft.value && reviewAge(draft.value) === null) ? 'date' : 'text';
+            control.type = ['lastReview', 'edd'].includes(field) && !(draft && draft.value && reviewAge(draft.value) === null) ? 'date' : 'text';
             if (control.type === 'text') {
               control.inputMode = 'numeric';
               control.placeholder = 'YYYY-MM-DD';
@@ -4699,7 +4699,7 @@
       }
     }
     if (changed || oldDraft) saveData();
-    if (field === 'edd' && control.type !== 'date') {
+    if (['lastReview', 'edd'].includes(field) && control.type !== 'date') {
       control.type = 'date';
       control.value = value;
     }

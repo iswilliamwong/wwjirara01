@@ -1861,6 +1861,97 @@ test.describe('configuration ordering', () => {
       }
     });
   });
+
+});
+
+test.describe('discussion Last review date picker', () => {
+  test('selecting, clearing, auto-review, sync and invalid draft correction preserve data', async ({ page }) => {
+    const topics = [topic('a', { priority: 'P1', status: 'Under discussion', lastReview: '2026-01-15' })];
+    const { remote, errors } = await boot(page, [], {
+      state: { discussionTopics: topics },
+      github: true,
+      remote: { state: snapshot([], { discussionTopics: topics }) },
+    });
+    await page.locator('#topicsTab').click();
+    await connect(page);
+    const lastReview = topicRow(page, 'a').locator('[data-topic-field="lastReview"]');
+    await expect(lastReview).toHaveAttribute('type', 'date');
+    await expect(lastReview).toHaveValue('2026-01-15');
+
+    await page.locator('#topicStatusFilter').selectOption('Under discussion');
+    await lastReview.fill('2026-02-03');
+    await expect(lastReview).toHaveValue('2026-02-03');
+    expect((await saved(page)).discussionTopics[0].lastReview).toBe('2026-02-03');
+    await lastReview.fill('');
+    await expect(lastReview).toHaveValue('');
+    expect((await saved(page)).discussionTopics[0].lastReview).toBe('');
+
+    await topicRow(page, 'a').locator('[data-topic-field="status"]').selectOption('Pending feedback');
+    const today = await page.evaluate(() => {
+      const date = new Date();
+      return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+    });
+    await expect(lastReview).toHaveValue(today);
+    await expect(topicRow(page, 'a')).toBeVisible();
+    await page.locator('#reapplyFiltersBtn').click();
+    await expect(topicRow(page, 'a')).toHaveCount(0);
+    await page.locator('#resetFiltersBtn').click();
+    await expect(topicRow(page, 'a')).toBeVisible();
+
+    await page.locator('#syncGithub').click();
+    await expect.poll(() => remote.writes.length).toBe(1);
+    expect(remote.state.discussionTopics[0].lastReview).toBe(today);
+    expect(remote.state.discussionTopics[0].status).toBe('Pending feedback');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await topicRow(page, 'a').locator('.mobile-card-toggle').click();
+    await expect(lastReview).toHaveAttribute('type', 'date');
+    await lastReview.fill('2026-04-12');
+    await expect(lastReview).toHaveValue('2026-04-12');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    const legacyDraft = '2026-02-31';
+    const draftContext = await page.context().browser().newContext({ viewport: { width: 390, height: 844 } });
+    const draftPage = await draftContext.newPage();
+    const draftTopic = topic('draft', { lastReview: '2026-01-15' });
+    const { errors: draftErrors, remote: draftRemote } = await boot(draftPage, [], {
+      state: {
+        discussionTopics: [draftTopic],
+        topicDrafts: [{ topicId: 'draft', field: 'lastReview', value: legacyDraft }],
+      },
+      github: true,
+      remote: { state: snapshot([], { discussionTopics: [draftTopic] }) },
+    });
+    await draftPage.locator('#topicsTab').click();
+    const draftControl = topicRow(draftPage, 'draft').locator('[data-topic-field="lastReview"]');
+    await expect(draftControl).toHaveAttribute('type', 'text');
+    await expect(draftControl).toHaveValue(legacyDraft);
+    await expect(draftControl).toHaveAttribute('aria-invalid', 'true');
+    expect((await saved(draftPage)).topicDrafts).toEqual([
+      { topicId: 'draft', field: 'lastReview', value: legacyDraft },
+    ]);
+    await draftPage.reload();
+    await draftPage.locator('#topicsTab').click();
+    const recovered = topicRow(draftPage, 'draft').locator('[data-topic-field="lastReview"]');
+    await expect(recovered).toHaveValue(legacyDraft);
+    await draftPage.locator('#managementTools').evaluate(element => { element.open = true; });
+    await draftPage.locator('#githubPanel').evaluate(element => { element.open = true; });
+    await draftPage.locator('#githubToken').fill('fixture-token-not-real');
+    await draftPage.locator('#connectGithub').click();
+    await expect(draftPage.locator('#githubStatusDetail')).toContainText('Fix invalid discussion fields');
+    expect(draftRemote.writes).toHaveLength(0);
+    await topicRow(draftPage, 'draft').locator('.mobile-card-toggle').click();
+    await recovered.fill('2026-03-19');
+    await expect(recovered).toHaveAttribute('type', 'date');
+    await expect(recovered).toHaveValue('2026-03-19');
+    expect((await saved(draftPage)).topicDrafts).toEqual([]);
+    expect((await saved(draftPage)).discussionTopics[0].lastReview).toBe('2026-03-19');
+    expect(draftRemote.reads).toBe(0);
+    expect(draftRemote.writes).toHaveLength(0);
+    expect(errors).toEqual([]);
+    expect(draftErrors).toEqual([]);
+    await draftContext.close();
+  });
 });
 
 for (const version of [1, 2, 3]) {
