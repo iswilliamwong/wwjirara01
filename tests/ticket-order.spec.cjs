@@ -112,6 +112,33 @@ async function addOption(page, value) {
 }
 const configRow = (page, value) => page.locator('.config-row[data-option="' + value + '"]');
 
+test('uses a self-contained blue W browser favicon', async ({ page }) => {
+  const externalRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).origin !== origin) externalRequests.push(request.url());
+  });
+  await boot(page, []);
+  const favicon = page.locator('link[rel="icon"]');
+  const href = await favicon.getAttribute('href');
+  expect(href).toMatch(/^data:image\/svg\+xml,/);
+  const result = await page.evaluate(async () => {
+    const link = document.querySelector('link[rel="icon"]');
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return {
+      svg: decodeURIComponent(link.href.slice(link.href.indexOf(',') + 1)),
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+    };
+  });
+  expect(result.width).toBe(64);
+  expect(result.height).toBe(64);
+  expect(result.svg).toContain("fill='#0B65C2'");
+  expect(result.svg).toContain('>W</text>');
+  expect(externalRequests).toEqual([]);
+});
+
 test.describe('two-direction GitHub sync', () => {
   const upload = page => page.locator('#syncGithub');
   const download = page => page.locator('#loadGithubUpdates');
